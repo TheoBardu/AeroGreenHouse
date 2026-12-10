@@ -12,6 +12,7 @@ from queue import Queue
 
 from helper_aeroGreenHouse import aeroHelper
 from managers_classes import arduino_link
+from managers_classes.custom_processes import CustomProcessStore
 from sensors.spectrometer import mcari2_as7265x as spectro
 
 
@@ -111,6 +112,11 @@ class AeroGreenHouseGUI:
         # Modulo helper: tutta la logica dei processi vive qui
         self.ah = aeroHelper()
 
+        # Processi personalizzati: elenco salvato su file + stato di esecuzione
+        # (solo in memoria: al riavvio i processi sottostanti sono fermi)
+        self.custom_store = CustomProcessStore(self.config, self.ah.logger)
+        self._custom_rt = {}
+
         # Costruzione interfaccia (richiede self.ah per le tab di stato/controllo)
         self.create_widgets()
         self.refresh_jobs_list()
@@ -121,6 +127,7 @@ class AeroGreenHouseGUI:
         # Avvio dei loop periodici della GUI
         self.process_log_queue()
         self.refresh_status_tab()
+        self.refresh_custom_tab()
         self.refresh_riepilogo_tab()
         self._update_clock()
 
@@ -371,6 +378,9 @@ class AeroGreenHouseGUI:
         ('jobs', '\u26a1', 'Job', 'Gestione job',
          'Pompe e attuatori pilotati dai pin GPIO.',
          'create_jobs_tab'),
+        ('custom', '\u21c9', 'Personalizzati', 'Processi personalizzati',
+         'Sequenze di job e letture da avviare con un solo tasto.',
+         'create_custom_tab'),
         ('ambient', '\U0001f321', 'Ambiente', 'Ambiente',
          'Temperatura, umidita\u0300 e VPD dal DHT22, con la sintesi giornaliera.',
          'create_ambient_tab'),
@@ -1462,20 +1472,13 @@ class AeroGreenHouseGUI:
     def get_process_states(self):
         """Ritorna la lista ordinata (etichetta, attivo:bool) dei processi monitorati."""
         states = []
-        jobs = self.ah.jobs
 
         # Job definiti in config (escludendo i sensori)
         for job in self.config.get('gpio_pins', []):
             if job.get('what_type') == 'sensor':
                 continue
             name = job.get('name', '')
-            if name == 'AEROPONICS':
-                active = jobs.aeroponics_job_active
-            elif name == 'IDROPONICS':
-                active = jobs.idroponics_job_active
-            else:
-                active = jobs.general_jobs_active.get(name, False)
-            states.append((f"Job · {name}", active))
+            states.append((f"Job · {name}", self._job_running(name)))
 
         # Processi di sistema
         states.append(("Lettura Ambient (T/H)", self.ah.ambient.is_running()))
@@ -1489,6 +1492,15 @@ class AeroGreenHouseGUI:
         states.append(("Anteprima Camera", self.ah.camera.is_previewing()))
         states.append(("Daily TH VPD", self.ah.daily_th.is_running()))
         return states
+
+    def _job_running(self, name):
+        """True se il job `name` e' in esecuzione nel JobsManager."""
+        jobs = self.ah.jobs
+        if name == 'AEROPONICS':
+            return jobs.aeroponics_job_active
+        if name == 'IDROPONICS':
+            return jobs.idroponics_job_active
+        return jobs.general_jobs_active.get(name, False)
 
     def _rebuild_status_rows(self, keys):
         """(Ri)crea le righe della tab Processi Attivi."""
@@ -1900,6 +1912,617 @@ class AeroGreenHouseGUI:
         # UI update
         self.active_jobs[name] = 'Inattivo'
         self.refresh_jobs_list()
+
+    # ------------------------------------------------------------------
+    # Tab: Processi personalizzati
+    # ------------------------------------------------------------------
+    # Passi di sistema disponibili nei processi personalizzati, oltre ai job
+    # di config: (chiave, etichetta, nome corto, icona). Sono gli stessi
+    # processi di get_process_states(), meno l'anteprima della camera che non
+    # e' un processo da mettere in sequenza.
+    CUSTOM_SYSTEM_STEPS = (
+        ('AMBIENT', 'Lettura Ambient (T/H)', 'Ambiente T/H', '\U0001f321'),
+        ('CLIMA', 'Controllo Climatizzatore', 'Climatizzatore', '❄'),
+        ('TANK', 'Lettura Serbatoio', 'Serbatoio', '\U0001f4a7'),
+        ('PH', 'Lettura pH', 'pH', '\U0001f4a7'),
+        ('EC', 'Lettura EC', 'EC', '\U0001f4a7'),
+        ('SPECTRO', 'Lettura Spettrometro', 'Spettrometro', '◐'),
+        ('GROWTH', 'Misura Crescita', 'Crescita', '\U0001f331'),
+        ('CAMERA', 'Acquisizione Camera', 'Camera', '\U0001f4f7'),
+        ('DAILY', 'Daily TH VPD', 'Daily TH VPD', '\U0001f321'),
+    )
+
+    # Colori dei passi nella pipeline: (testo, sfondo, bordo, etichetta)
+    _CUSTOM_STEP_COLORS = {
+        'on': ('#1f7a45', '#eaf5ee', '#1f7a45', 'Attivo'),
+        'starting': ('#c4650a', '#fdf0e0', '#c4650a', 'In avvio…'),
+        'queued': ('#6d7b74', '#ffffff', '#e6eae8', 'In coda'),
+        'off': ('#6d7b74', '#ffffff', '#e6eae8', 'Fermo'),
+        'error': ('#c62828', '#fdecec', '#c62828', 'Errore'),
+    }
+
+    def _custom_catalog(self):
+        """
+        Passi disponibili: chiave -> {label, short, icon, start, stop, running}.
+
+        `start` ritorna None se il passo e' partito, altrimenti il motivo del
+        fallimento. Si chiamano direttamente i manager e non i wrapper
+        start_*_reading della GUI, perche' quelli aprono finestre di avviso;
+        i callback on_update sono pero' gli stessi, cosi' le schede di ogni
+        sensore si aggiornano anche quando la lettura parte da qui.
+        """
+        ah = self.ah
+
+        def tk_cb(fn):
+            # I manager chiamano i callback dal loro thread: Tk va toccato
+            # solo dal main thread.
+            return lambda *a: self.root.after(0, lambda: fn(*a))
+
+        def ok(started, motivo="avvio non riuscito"):
+            return None if started else motivo
+
+        def start_clima():
+            r = ah.climate.start(on_command_sent=tk_cb(
+                lambda c: self.ac_last_cmd_label.config(text=c)))
+            if r == 'no_ambient':
+                return "nessuna lettura ambient disponibile (avviare prima la lettura Ambient)"
+            self.ac_status_label.config(text="▶ ATTIVO", fg=self.COL_PRIMARY, bg=self.COL_SOFT)
+            return None
+
+        def stop_clima():
+            ah.climate.stop()
+            self.ac_status_label.config(text="⏹ INATTIVO", fg=self.COL_FAINT, bg=self.COL_DIV)
+
+        def start_spectro():
+            if not ah.spectro.has_calibration():
+                return "taratura dello spettrometro mancante"
+            return ok(ah.spectro.start_reading(on_update=tk_cb(self._update_spectro_labels)))
+
+        def start_camera():
+            if ah.camera.is_previewing():
+                return "anteprima della camera attiva"
+            return ok(ah.camera.start_acquisition(on_capture=lambda photo: ah.logger.info(
+                f"CAMERA: nuova foto disponibile ({photo['path']})")))
+
+        system = {
+            'AMBIENT': (lambda: ok(ah.ambient.start_reading(
+                            on_update=tk_cb(self._update_ambient_labels))),
+                        ah.ambient.stop_reading, ah.ambient.is_running),
+            'CLIMA': (start_clima, stop_clima, ah.climate.is_running),
+            'TANK': (lambda: ok(ah.tank.start_reading(on_update=tk_cb(self._update_tank_labels))),
+                     ah.tank.stop_reading, ah.tank.is_running),
+            'PH': (lambda: ok(ah.water.start_ph_reading(on_update=tk_cb(self._update_ph_labels))),
+                   ah.water.stop_ph_reading, ah.water.is_ph_running),
+            'EC': (lambda: ok(ah.water.start_ec_reading(on_update=tk_cb(self._update_ec_labels))),
+                   ah.water.stop_ec_reading, ah.water.is_ec_running),
+            'SPECTRO': (start_spectro, ah.spectro.stop_reading, ah.spectro.is_running),
+            'GROWTH': (lambda: ok(ah.plant_growth.start_reading(
+                           on_update=tk_cb(self._update_growth_labels))),
+                       ah.plant_growth.stop_reading, ah.plant_growth.is_running),
+            'CAMERA': (start_camera, ah.camera.stop_acquisition, ah.camera.is_acquiring),
+            'DAILY': (lambda: ok(ah.daily_th.start()), ah.daily_th.stop, ah.daily_th.is_running),
+        }
+
+        cat = {}
+        for job in self.config.get('gpio_pins', []):
+            name = job.get('name', '')
+            if not name or job.get('what_type') == 'sensor':
+                continue
+            cat[f'JOB:{name}'] = dict(
+                label=f"Job · {name}", short=name, icon='⚡',
+                start=lambda j=job: self._custom_start_job(j),
+                stop=lambda n=name: self._custom_stop_job(n),
+                running=lambda n=name: self._job_running(n))
+
+        for key, label, short, icon in self.CUSTOM_SYSTEM_STEPS:
+            start, stop, running = system[key]
+            cat[key] = dict(label=label, short=short, icon=icon,
+                            start=start, stop=stop, running=running)
+        return cat
+
+    def _custom_start_job(self, job):
+        """Avvia un job di config (stessa logica di toggle_job_on, senza avvisi)."""
+        name = job.get('name', '')
+        if name == 'AEROPONICS':
+            started = self.ah.jobs.start_aeroponics()
+        elif name == 'IDROPONICS':
+            started = self.ah.jobs.start_idroponics()
+        else:
+            try:
+                pin, interval, on_time = (int(job['pin']), int(job['interval']),
+                                          int(job['on_time']))
+            except (KeyError, TypeError, ValueError):
+                return f"il job {name} non ha parametri validi"
+            started = self.ah.jobs.start_general(pin, on_time, interval, name)
+        if started:
+            self.active_jobs[name] = 'Attivo'
+            self.refresh_jobs_list()
+        return None if started else "avvio non riuscito"
+
+    def _custom_stop_job(self, name):
+        if name == 'AEROPONICS':
+            self.ah.jobs.deactivate_aeroponics()
+        elif name == 'IDROPONICS':
+            self.ah.jobs.deactivate_idroponics()
+        else:
+            self.ah.jobs.deactivate_general(name)
+        self.active_jobs[name] = 'Inattivo'
+        self.refresh_jobs_list()
+
+    def _custom_step_info(self, key, cat):
+        """Voce di catalogo del passo, con un ripiego se non esiste piu' (job rimosso)."""
+        return cat.get(key) or dict(label=key, short=key, icon='•',
+                                    start=None, stop=None, running=lambda: False)
+
+    # -- esecuzione --------------------------------------------------------
+    def run_custom_process(self, pid):
+        """Avvia i passi del processo uno dopo l'altro, con le attese impostate."""
+        p = self.custom_store.get(pid)
+        if p is None or pid in self._custom_rt:
+            return
+        self._custom_rt[pid] = {
+            'state': 'starting', 'progress': 0, 'errors': set(), 'after': None,
+            'steps': [dict(s) for s in p['steps']], 'name': p['name'],
+        }
+        self.ah.logger.info(f"PERSONALIZZATI: avvio del processo '{p['name']}'")
+        self._custom_next_step(pid)
+
+    def _custom_next_step(self, pid):
+        rt = self._custom_rt.get(pid)
+        if rt is None:      # disattivato durante l'attesa
+            return
+        rt['after'] = None
+        i, steps = rt['progress'], rt['steps']
+        cat = self._custom_catalog()
+        step = self._custom_step_info(steps[i]['key'], cat)
+
+        if step['start'] is None:
+            err = "passo non piu' disponibile"
+        elif step['running']():
+            err = None      # gia' in esecuzione: conta come avviato
+        else:
+            try:
+                err = step['start']()
+            except Exception as e:
+                err = str(e)
+        if err:
+            rt['errors'].add(i)
+            self.ah.logger.warning(
+                f"PERSONALIZZATI: '{rt['name']}' - passo {i + 1} ({step['label']}) "
+                f"non avviato: {err}")
+
+        rt['progress'] = i + 1
+        if rt['progress'] >= len(steps):
+            rt['state'] = 'active'
+            self.ah.logger.info(f"PERSONALIZZATI: processo '{rt['name']}' ATTIVO")
+        else:
+            rt['after'] = self.root.after(
+                int(steps[i].get('wait', 0)) * 1000, lambda: self._custom_next_step(pid))
+        self._custom_redraw()
+
+    def stop_custom_process(self, pid):
+        """
+        Disattiva il processo: ferma i passi avviati, tranne quelli che servono
+        anche a un altro processo personalizzato ancora attivo.
+        """
+        rt = self._custom_rt.pop(pid, None)
+        if rt is None:
+            return
+        if rt['after']:
+            self.root.after_cancel(rt['after'])
+
+        condivisi = {s['key'] for altro in self._custom_rt.values() for s in altro['steps']}
+        cat = self._custom_catalog()
+        for s in rt['steps'][:rt['progress']]:
+            if s['key'] in condivisi:
+                continue
+            step = cat.get(s['key'])
+            if step is None or not step['running']():
+                continue
+            try:
+                step['stop']()
+            except Exception as e:
+                self.ah.logger.error(
+                    f"PERSONALIZZATI: arresto di {step['label']} non riuscito: {e}")
+        self.ah.logger.info(f"PERSONALIZZATI: processo '{rt['name']}' DISATTIVATO")
+        self._custom_redraw()
+        self.refresh_riepilogo_tab(force=True)
+
+    # -- schermata ---------------------------------------------------------
+    def create_custom_tab(self, parent):
+        """Schermata dei processi personalizzati (mockup 1c: card con pipeline)."""
+        inner, canvas = self._make_scrollable(parent)
+        self._custom_canvas = canvas
+
+        bar = tk.Frame(inner, bg=self.COL_BG)
+        bar.pack(fill=tk.X, padx=10, pady=(10, 0))
+        self.custom_active_chip = self._chip(bar, "", self.COL_PRIMARY, self.COL_SOFT)
+        self.custom_active_chip.pack(side=tk.LEFT, padx=(0, 8))
+        self.custom_idle_chip = self._chip(bar, "", self.COL_BAD, "#fdecec")
+        self.custom_idle_chip.pack(side=tk.LEFT)
+        ttk.Button(bar, text="➕ Nuovo processo", style='Accent.TButton',
+                   command=lambda: self._open_custom_editor()).pack(side=tk.RIGHT)
+
+        self.custom_list_frame = tk.Frame(inner, bg=self.COL_BG)
+        self.custom_list_frame.pack(fill=tk.BOTH, expand=True)
+
+        self._custom_signature = None
+        self._custom_widgets = {}
+        self._bind_mousewheel(inner, canvas)
+
+    def refresh_custom_tab(self):
+        """Loop periodico: lo stato dei passi dipende dai manager, non solo da qui."""
+        self._custom_redraw()
+        self.root.after(1000, self.refresh_custom_tab)
+
+    def _custom_redraw(self):
+        procs = self.custom_store.processes
+        firma = tuple((p['id'], p['name'], tuple((s['key'], s['wait']) for s in p['steps']),
+                       p['id'] in self._custom_rt) for p in procs)
+        if firma != self._custom_signature:
+            self._custom_signature = firma
+            self._custom_rebuild(procs)
+        self._custom_update_states()
+
+    def _custom_section_title(self, testo, top):
+        tk.Label(self.custom_list_frame, text=testo, bg=self.COL_BG, fg=self.COL_FAINT,
+                 font=(self.FONT_UI, 9, 'bold')).pack(anchor=tk.W, padx=10, pady=(top, 0))
+
+    def _custom_empty_box(self, testo):
+        tk.Label(self.custom_list_frame, text=testo, bg=self.COL_BG, fg=self.COL_FAINT,
+                 font=(self.FONT_UI, 10), anchor=tk.W, padx=14, pady=14,
+                 highlightthickness=1, highlightbackground=self.COL_BORDER
+                 ).pack(fill=tk.X, padx=10, pady=10)
+
+    def _custom_rebuild(self, procs):
+        for child in self.custom_list_frame.winfo_children():
+            child.destroy()
+        self._custom_widgets = {}
+
+        live = [p for p in procs if p['id'] in self._custom_rt]
+        idle = [p for p in procs if p['id'] not in self._custom_rt]
+
+        self._custom_section_title("PROCESSI ATTIVI", 18)
+        if not live:
+            self._custom_empty_box("Nessun processo attivo")
+        for p in live:
+            self._custom_build_card(p, attivo=True)
+
+        self._custom_section_title("PROCESSI NON ATTIVI", 22)
+        if not idle:
+            self._custom_empty_box("Nessun processo fermo" if procs else
+                                   "Nessun processo salvato. Crea il primo con «➕ Nuovo processo».")
+        for p in idle:
+            self._custom_build_card(p, attivo=False)
+
+        self._bind_mousewheel(self.custom_list_frame, self._custom_canvas)
+
+    PIPELINE_PER_ROW = 6
+
+    def _custom_build_card(self, p, attivo):
+        """Card di un processo: nome, stato, pipeline dei passi e tasto grande."""
+        shell = tk.Frame(self.custom_list_frame, bg=self.COL_CARD, highlightthickness=1,
+                         highlightbackground=self.COL_BORDER)
+        shell.pack(fill=tk.X, padx=10, pady=10)
+        strip = tk.Frame(shell, bg=self.COL_BORDER, height=3)
+        strip.pack(fill=tk.X)
+        body = tk.Frame(shell, bg=self.COL_CARD)
+        body.pack(fill=tk.X, padx=14, pady=14)
+
+        head = tk.Frame(body, bg=self.COL_CARD)
+        head.pack(fill=tk.X)
+        tk.Label(head, text=p['name'], bg=self.COL_CARD, fg=self.COL_TEXT,
+                 font=(self.FONT_UI, 13)).pack(side=tk.LEFT)
+        ttk.Button(head, text="✏️ Modifica",
+                   command=lambda pid=p['id']: self._open_custom_editor(pid)).pack(side=tk.RIGHT)
+        chip = self._chip(head, "", self.COL_BAD, "#fdecec")
+        chip.pack(side=tk.RIGHT, padx=10)
+
+        cat = self._custom_catalog()
+        pipe = tk.Frame(body, bg=self.COL_CARD)
+        pipe.pack(anchor=tk.W, pady=14)
+        boxes = []
+        n = len(p['steps'])
+        for j, s in enumerate(p['steps']):
+            info = self._custom_step_info(s['key'], cat)
+            riga, col = divmod(j, self.PIPELINE_PER_ROW)
+
+            box = tk.Frame(pipe, bg=self.COL_CARD, width=112, height=76, highlightthickness=1,
+                           highlightbackground=self.COL_BORDER)
+            box.grid(row=riga, column=col * 2, pady=(0, 8), sticky=tk.N)
+            box.pack_propagate(False)
+            top = tk.Frame(box, bg=self.COL_CARD)
+            top.pack(fill=tk.X, padx=10, pady=(8, 0))
+            l_icon = tk.Label(top, text=info['icon'], bg=self.COL_CARD, font=(self.FONT_UI, 12))
+            l_icon.pack(side=tk.LEFT)
+            l_num = tk.Label(top, text=str(j + 1), bg=self.COL_CARD, fg=self.COL_MUTED,
+                             font=(self.FONT_MONO, 8))
+            l_num.pack(side=tk.RIGHT)
+            l_name = tk.Label(box, text=info['short'], bg=self.COL_CARD, fg=self.COL_TEXT,
+                              font=(self.FONT_UI, 10, 'bold'), anchor=tk.W)
+            l_name.pack(fill=tk.X, padx=10)
+            l_stat = tk.Label(box, text="", bg=self.COL_CARD, fg=self.COL_MUTED,
+                              font=(self.FONT_UI, 8), anchor=tk.W)
+            l_stat.pack(fill=tk.X, padx=10)
+
+            arrow = None
+            if j < n - 1:
+                af = tk.Frame(pipe, bg=self.COL_CARD, width=30)
+                af.grid(row=riga, column=col * 2 + 1, sticky=tk.NS, pady=(0, 8))
+                arrow = tk.Label(af, text="→", bg=self.COL_CARD, fg="#cfd8d3",
+                                 font=(self.FONT_UI, 12))
+                arrow.pack(expand=True, side=tk.TOP, pady=(20, 0))
+                tk.Label(af, text=f"{s['wait']}s" if s['wait'] else "", bg=self.COL_CARD,
+                         fg=self.COL_FAINT, font=(self.FONT_MONO, 7)).pack(side=tk.TOP)
+            boxes.append((box, (top, l_icon, l_num, l_name, l_stat), l_num, l_stat, arrow))
+
+        if attivo:
+            ttk.Button(body, text="■  DISATTIVA PROCESSO", style='Stop.TButton',
+                       command=lambda pid=p['id']: self.stop_custom_process(pid)
+                       ).pack(fill=tk.X)
+        else:
+            ttk.Button(body, text="▶  ATTIVA PROCESSO", style='Accent.TButton',
+                       command=lambda pid=p['id']: self.run_custom_process(pid)
+                       ).pack(fill=tk.X)
+
+        self._custom_widgets[p['id']] = (strip, chip, boxes)
+
+    def _custom_update_states(self):
+        """Ricolora chip, filetto e passi senza ricostruire le card."""
+        procs = self.custom_store.processes
+        n_live = sum(1 for p in procs if p['id'] in self._custom_rt)
+        self.custom_active_chip.config(text=f"● ATTIVI  {n_live}")
+        self.custom_idle_chip.config(text=f"● NON ATTIVI  {len(procs) - n_live}")
+
+        cat = self._custom_catalog()
+        for p in procs:
+            w = self._custom_widgets.get(p['id'])
+            if w is None:
+                continue
+            strip, chip, boxes = w
+            rt = self._custom_rt.get(p['id'])
+            n = len(p['steps'])
+
+            if rt is None:
+                strip.config(bg=self.COL_BORDER)
+                chip.config(text="● FERMO", fg=self.COL_BAD, bg="#fdecec")
+            elif rt['state'] == 'starting':
+                strip.config(bg=self.COL_WARN)
+                chip.config(text=f"● AVVIO {min(rt['progress'] + 1, n)}/{n}",
+                            fg=self.COL_WARN, bg=self.COL_WARN_BG)
+            else:
+                strip.config(bg=self.COL_OK)
+                chip.config(text="● ATTIVO", fg=self.COL_OK, bg=self.COL_SOFT)
+
+            for j, (box, parti, l_num, l_stat, arrow) in enumerate(boxes):
+                if rt is None:
+                    stato = 'off'
+                elif j in rt['errors']:
+                    stato = 'error'
+                elif j < rt['progress']:
+                    info = self._custom_step_info(p['steps'][j]['key'], cat)
+                    stato = 'on' if info['running']() else 'off'
+                elif j == rt['progress'] and rt['state'] == 'starting':
+                    stato = 'starting'
+                else:
+                    stato = 'queued'
+                fg, bg, bd, testo = self._CUSTOM_STEP_COLORS[stato]
+                box.config(bg=bg, highlightbackground=bd)
+                for widget in parti:
+                    widget.config(bg=bg)
+                l_num.config(fg=fg)
+                l_stat.config(text=testo, fg=fg)
+                if arrow is not None:
+                    lanciato = rt is not None and j < rt['progress'] - 1
+                    arrow.config(fg=self.COL_ACCENT if lanciato else "#cfd8d3")
+
+    # -- editor ------------------------------------------------------------
+    def _open_custom_editor(self, pid=None):
+        """Finestra modale per creare o modificare un processo personalizzato."""
+        p = self.custom_store.get(pid) if pid else None
+        cat = self._custom_catalog()
+        draft = [dict(s) for s in p['steps']] if p else []
+
+        win = tk.Toplevel(self.root)
+        win.title("Modifica processo" if p else "Nuovo processo")
+        win.configure(bg=self.COL_CARD)
+        win.geometry("780x560")
+        win.minsize(640, 420)
+        win.transient(self.root)
+
+        # -- testata
+        head = tk.Frame(win, bg=self.COL_CARD)
+        head.pack(fill=tk.X, padx=18, pady=14)
+        tk.Label(head, text="MODIFICA PROCESSO" if p else "NUOVO PROCESSO", bg=self.COL_CARD,
+                 fg=self.COL_FAINT, font=(self.FONT_UI, 9, 'bold')).pack(side=tk.LEFT)
+        ttk.Button(head, text="✕", width=3, command=win.destroy).pack(side=tk.RIGHT)
+        name_var = tk.StringVar(value=p['name'] if p else '')
+        name_entry = ttk.Entry(head, textvariable=name_var, font=(self.FONT_UI, 13))
+        name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=12)
+        tk.Frame(win, bg=self.COL_DIV, height=1).pack(fill=tk.X)
+
+        # -- piede (impacchettato prima del corpo, cosi' resta sempre visibile)
+        foot = tk.Frame(win, bg=self.COL_CARD)
+        foot.pack(side=tk.BOTTOM, fill=tk.X, padx=18, pady=12)
+        tk.Frame(win, bg=self.COL_DIV, height=1).pack(side=tk.BOTTOM, fill=tk.X)
+        err_lbl = tk.Label(foot, text="", bg=self.COL_CARD, fg=self.COL_BAD,
+                           font=(self.FONT_UI, 9))
+
+        def save():
+            try:
+                new_id = self.custom_store.upsert(pid, name_var.get(), draft)
+            except ValueError as e:
+                err_lbl.config(text=str(e))
+                return
+            except OSError as e:
+                err_lbl.config(text=f"Salvataggio non riuscito: {e}")
+                return
+            self.ah.logger.info(f"PERSONALIZZATI: processo '{name_var.get().strip()}' salvato")
+            win.destroy()
+            self._custom_redraw()
+            return new_id
+
+        def delete():
+            if not messagebox.askyesno(
+                    "Conferma", f"Eliminare il processo '{p['name']}'?", parent=win):
+                return
+            self.stop_custom_process(pid)
+            try:
+                self.custom_store.delete(pid)
+            except OSError as e:
+                err_lbl.config(text=f"Eliminazione non riuscita: {e}")
+                return
+            win.destroy()
+            self._custom_redraw()
+
+        if p:
+            ttk.Button(foot, text="🗑️ Elimina", command=delete).pack(side=tk.LEFT, padx=(0, 10))
+        err_lbl.pack(side=tk.LEFT)
+        ttk.Button(foot, text="💾 Salva processo", style='Accent.TButton',
+                   command=save).pack(side=tk.RIGHT)
+        ttk.Button(foot, text="Annulla", command=win.destroy).pack(side=tk.RIGHT, padx=10)
+
+        # -- corpo: passi disponibili a sinistra, sequenza a destra
+        body = tk.Frame(win, bg=self.COL_CARD)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        left_wrap = tk.Frame(body, bg=self.COL_CARD, width=280)
+        left_wrap.pack(side=tk.LEFT, fill=tk.Y)
+        left_wrap.pack_propagate(False)
+        left, left_canvas = self._make_scrollable(left_wrap)
+        left.configure(bg=self.COL_CARD)
+        left_canvas.configure(bg=self.COL_CARD)
+        tk.Frame(body, bg=self.COL_DIV, width=1).pack(side=tk.LEFT, fill=tk.Y)
+        right, right_canvas = self._make_scrollable(body)
+
+        tk.Label(left, text="PASSI DISPONIBILI", bg=self.COL_CARD, fg=self.COL_FAINT,
+                 font=(self.FONT_UI, 8, 'bold')).pack(anchor=tk.W, padx=16, pady=(12, 8))
+        palette = tk.Frame(left, bg=self.COL_CARD)
+        palette.pack(fill=tk.X, padx=12)
+
+        tk.Label(right, text="SEQUENZA DI AVVIO", bg=self.COL_BG, fg=self.COL_FAINT,
+                 font=(self.FONT_UI, 8, 'bold')).pack(anchor=tk.W, padx=18, pady=(12, 8))
+        if pid and pid in self._custom_rt:
+            tk.Label(right, text="Il processo è attivo: le modifiche valgono dal prossimo avvio.",
+                     bg=self.COL_WARN_BG, fg=self.COL_WARN, font=(self.FONT_UI, 9),
+                     anchor=tk.W, padx=10, pady=6).pack(fill=tk.X, padx=18, pady=(0, 8))
+        seq = tk.Frame(right, bg=self.COL_BG)
+        seq.pack(fill=tk.X, padx=18, pady=(0, 12))
+
+        def clear_err(*_a):
+            err_lbl.config(text="")
+        name_var.trace_add('write', clear_err)
+
+        def add(key):
+            draft.append({'key': key, 'wait': 0})
+            render()
+
+        def move(i, d):
+            k = i + d
+            if 0 <= k < len(draft):
+                draft[i], draft[k] = draft[k], draft[i]
+                render()
+
+        def remove(i):
+            draft.pop(i)
+            render()
+
+        def palette_row(key, info, usato):
+            fg = self.COL_FAINT if usato else self.COL_TEXT
+            row = tk.Frame(palette, bg=self.COL_CARD, cursor='arrow' if usato else 'hand2')
+            row.pack(fill=tk.X)
+            parti = [
+                tk.Label(row, text=info['icon'], bg=self.COL_CARD, fg=fg, width=2,
+                         font=(self.FONT_UI, 11)),
+                tk.Label(row, text=info['label'], bg=self.COL_CARD, fg=fg, anchor=tk.W,
+                         font=(self.FONT_UI, 10)),
+                tk.Label(row, text="✓" if usato else "+", bg=self.COL_CARD,
+                         fg=self.COL_FAINT if usato else self.COL_PRIMARY,
+                         font=(self.FONT_UI, 10, 'bold')),
+            ]
+            parti[0].pack(side=tk.LEFT, padx=(4, 6), pady=6)
+            parti[2].pack(side=tk.RIGHT, padx=6)
+            parti[1].pack(side=tk.LEFT, fill=tk.X, expand=True)
+            if usato:
+                return
+
+            def hover(dentro):
+                c = self.COL_HOVER if dentro else self.COL_CARD
+                row.config(bg=c)
+                for w in parti:
+                    w.config(bg=c)
+            for w in [row] + parti:
+                w.bind('<Button-1>', lambda e, k=key: add(k))
+                w.bind('<Enter>', lambda e: hover(True))
+                w.bind('<Leave>', lambda e: hover(False))
+
+        def render():
+            clear_err()
+            for w in palette.winfo_children() + seq.winfo_children():
+                w.destroy()
+
+            usati = {s['key'] for s in draft}
+            for key, info in cat.items():
+                palette_row(key, info, key in usati)
+
+            if not draft:
+                tk.Label(seq, text="Scegli i passi a sinistra: verranno avviati\n"
+                                   "nell'ordine in cui li aggiungi.",
+                         bg=self.COL_CARD, fg=self.COL_FAINT, font=(self.FONT_UI, 10),
+                         pady=28, highlightthickness=1, highlightbackground="#cfd8d3"
+                         ).pack(fill=tk.X)
+
+            n = len(draft)
+            for i, s in enumerate(draft):
+                info = self._custom_step_info(s['key'], cat)
+                row = tk.Frame(seq, bg=self.COL_CARD, highlightthickness=1,
+                               highlightbackground=self.COL_BORDER)
+                row.pack(fill=tk.X)
+                tk.Label(row, text=str(i + 1), bg=self.COL_PRIMARY, fg='white', width=2,
+                         font=(self.FONT_MONO, 9, 'bold')).pack(side=tk.LEFT, padx=(10, 10), pady=8)
+                tk.Label(row, text=f"{info['icon']}  {info['label']}", bg=self.COL_CARD,
+                         fg=self.COL_TEXT, font=(self.FONT_UI, 10), anchor=tk.W
+                         ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+                ttk.Button(row, text="✕", width=2,
+                           command=lambda i=i: remove(i)).pack(side=tk.RIGHT, padx=(2, 8))
+                giu = ttk.Button(row, text="↓", width=2, command=lambda i=i: move(i, 1))
+                giu.pack(side=tk.RIGHT, padx=2)
+                su = ttk.Button(row, text="↑", width=2, command=lambda i=i: move(i, -1))
+                su.pack(side=tk.RIGHT, padx=2)
+                if i == 0:
+                    su.state(['disabled'])
+                if i == n - 1:
+                    giu.state(['disabled'])
+
+                if i < n - 1:
+                    gap = tk.Frame(seq, bg=self.COL_BG)
+                    gap.pack(fill=tk.X)
+                    tk.Frame(gap, bg="#cfd8d3", width=2, height=22).pack(side=tk.LEFT, padx=(21, 8))
+                    tk.Label(gap, text="attendi", bg=self.COL_BG, fg=self.COL_FAINT,
+                             font=(self.FONT_UI, 9)).pack(side=tk.LEFT)
+                    wait_var = tk.StringVar(value=str(s.get('wait', 0)))
+
+                    def on_wait(*_a, s=s, v=wait_var):
+                        s['wait'] = v.get().strip()
+                        clear_err()
+                    wait_var.trace_add('write', on_wait)
+                    ttk.Spinbox(gap, from_=0, to=3600, increment=5, width=5,
+                                textvariable=wait_var, font=(self.FONT_MONO, 9)
+                                ).pack(side=tk.LEFT, padx=6, pady=4)
+                    tk.Label(gap, text="s", bg=self.COL_BG, fg=self.COL_FAINT,
+                             font=(self.FONT_UI, 9)).pack(side=tk.LEFT)
+
+            self._bind_mousewheel(left, left_canvas)
+            self._bind_mousewheel(right, right_canvas)
+
+        render()
+        name_entry.focus_set()
+        win.bind('<Escape>', lambda e: win.destroy())
+        try:
+            win.wait_visibility()
+            win.grab_set()
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------
     # Salvataggio / ricarica configurazione

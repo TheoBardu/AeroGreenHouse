@@ -34,3 +34,6 @@ Thumbs.db
 
 # Dati/log generati dal test della GUI (test_gui.py)
 _gui_test_data/
+
+# Processi personalizzati salvati dalla GUI (dati locali della macchina)
+custom_processes.yaml

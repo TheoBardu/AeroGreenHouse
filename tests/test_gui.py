@@ -84,6 +84,10 @@ os.makedirs(ERRORS_DIR, exist_ok=True)
 # Copia del config su cui scrive la calibrazione (mai il config.yaml reale)
 SIM_CONFIG = os.path.join(TEST_DATA_DIR, 'config_sim.yaml')
 
+# Processi personalizzati (schermata «Personalizzati»): file separato da quello
+# reale nella root del progetto
+CUSTOM_PROC_FILE = os.path.join(TEST_DATA_DIR, 'custom_processes.yaml')
+
 # ---- Arduino simulato ----
 # Porta seriale inesistente: e' l'unica che il finto pyserial accetta di
 # aprire, cosi' un errore di configurazione si nota subito invece di finire
@@ -606,12 +610,32 @@ def _seed_error_data():
             f.write(f"{t.strftime('%Y/%m/%d %H:%M:%S')}\t{sorgente}\t{messaggio}\n")
 
 
+def _seed_custom_processes():
+    """Tre processi personalizzati d'esempio, solo se il file non esiste gia'."""
+    if os.path.exists(CUSTOM_PROC_FILE):
+        return
+    esempi = [
+        {'id': 'p1', 'name': 'Ciclo mattutino', 'steps': [
+            {'key': 'JOB:AEROPONICS', 'wait': 0}, {'key': 'AMBIENT', 'wait': 10},
+            {'key': 'PH', 'wait': 0}]},
+        {'id': 'p2', 'name': 'Controllo acqua', 'steps': [
+            {'key': 'TANK', 'wait': 0}, {'key': 'PH', 'wait': 5}, {'key': 'EC', 'wait': 0}]},
+        {'id': 'p3', 'name': 'Monitoraggio completo', 'steps': [
+            {'key': 'AMBIENT', 'wait': 0}, {'key': 'CLIMA', 'wait': 0},
+            {'key': 'SPECTRO', 'wait': 30}, {'key': 'GROWTH', 'wait': 0},
+            {'key': 'CAMERA', 'wait': 0}]},
+    ]
+    with open(CUSTOM_PROC_FILE, 'w') as f:
+        yaml.safe_dump(esempi, f, sort_keys=False, allow_unicode=True)
+
+
 _seed_spectro_data()
 _seed_growth_data()
 _seed_th_data()
 _seed_tank_data()
 _seed_water_data()
 _seed_error_data()
+_seed_custom_processes()
 _redirect_calibration()
 
 
@@ -642,6 +666,7 @@ def _sim_config(file_name):
     cfg['Daily_Data']['water_data_dir'] = WATER_DIR
     cfg['Daily_Data']['tank_data_dir'] = TEST_DATA_DIR + sep
     cfg['Daily_Data']['growth_data_dir'] = GROWTH_DIR
+    cfg['custom_processes'] = {'file': CUSTOM_PROC_FILE}
 
     # Un'unica scheda finta con tutte e quattro le sonde. La sezione viene
     # riscritta per intero, e non solo corretta nella porta: cosi' la
