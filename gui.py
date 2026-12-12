@@ -195,6 +195,12 @@ class AeroGreenHouseGUI:
         try:
             with open(self.config_file, 'w') as f:
                 yaml.dump(self.config, f, default_flow_style=False, sort_keys=False)
+            # I job leggono gpio_pins dal dizionario di aeroHelper, che e' un
+            # altro oggetto: senza questo, On Time / Interval appena salvati
+            # non arriverebbero ai job in esecuzione (che li rileggono a ogni
+            # ciclo) fino al riavvio del programma.
+            if 'gpio_pins' in self.config:
+                self.ah.configs['gpio_pins'] = self.config['gpio_pins']
             messagebox.showinfo("Successo", "Configurazione salvata!")
         except Exception as e:
             messagebox.showerror("Errore", f"Errore nel salvataggio: {e}")

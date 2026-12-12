@@ -1,6 +1,5 @@
 import threading
-import schedule
-from time import sleep
+from time import sleep, monotonic
 
 
 # =====================================================================
@@ -74,53 +73,134 @@ class JobsManager():
     # Activation of GPIOs
     ###########################################
 
+    ###########################################
+    # Parametri dei job letti "on the fly"
+    ###########################################
+
+    def _job_cfg(self, name):
+        '''Voce di gpio_pins con quel <name>, o None se non c'e'.'''
+        return next(
+            (j for j in self.configs.get('gpio_pins', []) or [] if j.get('name') == name),
+            None
+        )
+
+    def _read_job_params(self, name):
+        '''
+        Legge dalla configurazione corrente i parametri del job <name>.
+
+        La configurazione viene riletta a ogni chiamata: e' cosi' che una
+        modifica salvata mentre il job gira arriva al ciclo successivo.
+
+        :return: dict {pin, on_time (s), interval (min)} oppure None se la voce
+                 manca o ha valori non validi
+        '''
+        cfg = self._job_cfg(name)
+        if cfg is None:
+            return None
+        try:
+            params = {
+                'pin': int(cfg['pin']),
+                'on_time': int(cfg['on_time']),
+                'interval': float(cfg['interval']),
+            }
+        except (KeyError, TypeError, ValueError):
+            return None
+        if params['interval'] <= 0 or params['on_time'] < 0:
+            return None
+        return params
+
+    def _cycle_loop(self, name, is_active, fire, fallback=None):
+        '''
+        Loop comune dei job ciclici (sostituisce schedule.Scheduler).
+
+        Ogni secondo rilegge interval e on_time del job: la prossima
+        accensione cade <interval> minuti dopo l'ultima, calcolati con
+        l'intervallo corrente, e <fire> riceve i parametri letti in quel
+        momento. Cosi' una modifica salvata a job attivo vale dal ciclo
+        successivo, senza fermare il job.
+
+        :param name:      nome del job (campo 'name' in gpio_pins)
+        :param is_active: callable che dice se il job deve continuare
+        :param fire:      callable(params) eseguito in un thread a ogni ciclo
+        :param fallback:  parametri da usare se la voce in config manca
+        '''
+        params = self._read_job_params(name) or fallback
+        if params is None:
+            self.logger.error(f'{name}: parametri mancanti o non validi in config - job non avviato')
+            return
+
+        self.logger.info(f'{name} system control ## ACTIVATED ## '
+                         f"(gpio={params['pin']}, on={params['on_time']}s, "
+                         f"interval={params['interval']:g}min)")
+
+        last_start = monotonic()
+        warned = False
+
+        while is_active():
+            current = self._read_job_params(name)
+            if current is None:
+                if not warned:
+                    self.logger.warning(
+                        f'{name}: voce in config mancante o non valida - '
+                        f"uso gli ultimi parametri validi (gpio={params['pin']}, "
+                        f"on={params['on_time']}s, interval={params['interval']:g}min)")
+                    warned = True
+            else:
+                warned = False
+                if current != params:
+                    self.logger.info(
+                        f'{name}: parametri aggiornati -> '
+                        f"gpio={current['pin']}, on={current['on_time']}s, "
+                        f"interval={current['interval']:g}min")
+                    params = current
+
+            if monotonic() - last_start >= params['interval'] * 60:
+                last_start = monotonic()
+                self.runner(fire, dict(params))
+
+            sleep(1)
+
+        self.logger.info(f'{name} system control ## DEACTIVATED ##')
+
     def activate_aeroponics(self):
         '''
-        Function that activate the AEROPONICS controller system
-
-        :param
+        Function that activate the AEROPONICS controller system.
+        Interval e on_time vengono riletti dalla config a ogni ciclo.
         '''
-
-        self.logger.info('AEROPONICS system control ## ACTIVATED ##')
-
-        self.aero_schedule = schedule.Scheduler()  # scheduler aeroponics
-        self.aero_schedule.every(self.configs['gpio_pins'][0]['interval']).minutes.do(self.runner, job=self.pump_aerophonics, gpio=self.configs['gpio_pins'][0]['pin'], irrigation_time=self.configs['gpio_pins'][0]['on_time'])
-
-        while self.aeroponics_job_active:
-            self.aero_schedule.run_pending()
-            sleep(1)
-        else:
-            self.logger.info('AEROPONICS system control ## DEACTIVATED ##')
+        self._cycle_loop(
+            'AEROPONICS',
+            is_active=lambda: self.aeroponics_job_active,
+            fire=lambda p: self.pump_aerophonics(gpio=p['pin'], irrigation_time=p['on_time']),
+        )
 
     def activate_idroponics(self):
         '''
-        Function that activate the IDROPONICS controller system
-
-        :param
+        Function that activate the IDROPONICS controller system.
+        Interval e on_time vengono riletti dalla config a ogni ciclo.
         '''
+        def _fire(p):
+            sensor = self._job_cfg('MOISTURE')
+            if sensor is None or 'pin' not in sensor:
+                self.logger.error('IDROPONICS: sensore MOISTURE non trovato in config - ciclo saltato')
+                return
+            self.pump_idrophonics(gpio_pump=p['pin'], gpio_sensor=int(sensor['pin']),
+                                  max_irrigation_time=p['on_time'])
 
-        self.logger.info('IDROPONICS system control ## ACTIVATED ##')
-
-        self.idro_schedule = schedule.Scheduler()  # scheduler idroponics
-
-        self.idro_schedule.every(self.configs['gpio_pins'][1]['interval']).minutes.do(self.runner, job=self.pump_idrophonics, gpio_pump=self.configs['gpio_pins'][1]['pin'], gpio_sensor=self.configs['gpio_pins'][2]['pin'], max_irrigation_time=self.configs['gpio_pins'][1]['on_time'])
-        # self.idro_schedule.every(self.configs['gpio_pins'][1]['interval']).minutes.do(self.runner, self.pump_idrophonics)
-
-        while self.idroponics_job_active:
-            self.idro_schedule.run_pending()
-            sleep(1)
-        else:
-            self.logger.info('IDROPONICS system control ## DEACTIVATED ##')
+        self._cycle_loop(
+            'IDROPONICS',
+            is_active=lambda: self.idroponics_job_active,
+            fire=_fire,
+        )
 
     def on_off_general(self, gpio, on_period, off_period, name):
         '''
         General function for activating and deactivating a GPIO pin
-        with configurable on/off periods. Integrates runner() and
-        activate_aeroponics() scheduling logic in a single function.
+        with configurable on/off periods.
 
-        Parameters are read from config.yaml for the entry matching <name>.
-        The passed arguments (gpio, on_period, off_period) are used as fallback
-        if the config entry is not found.
+        Parameters are read from config.yaml for the entry matching <name>
+        at every cycle, so changes saved while the job runs apply to the next
+        cycle. The passed arguments (gpio, on_period, off_period) are used as
+        fallback if the config entry is not found.
 
         :param gpio:       GPIO pin number (BCM numbering)
         :param on_period:  (s)   time the GPIO stays ON (replaces irrigation_time)
@@ -128,56 +208,26 @@ class JobsManager():
         :param name:       name of the process; must match a 'name' field under
                         gpio_pins in config.yaml
         '''
-
-        # --- 1. Read parameters from config.yaml for the matching name ----------
-        job_config = next(
-            (j for j in self.configs['gpio_pins'] if j.get('name') == name),
-            None
-        )
-
-        if job_config is not None:
-            gpio       = job_config.get('pin',      gpio)
-            on_period  = job_config.get('on_time',  on_period)
-            off_period = job_config.get('interval', off_period)  # 'interval' = off_period in config
-        else:
-            self.logger.warning(
-                f'ON_OFF_GENERAL [{name}]: no matching entry in config.yaml - '
-                f'using passed arguments (gpio={gpio}, on_period={on_period}s, '
-                f'off_period={off_period}min)'
-            )
-
-        # --- 2. Initialise per-job active flag (shared dict on the instance) ----
-        if not hasattr(self, 'general_jobs_active'):
-            self.general_jobs_active = {}
-
         self.general_jobs_active[name] = True
-        self.logger.info(f'{name} system control ## ACTIVATED ## '
-                        f'(gpio={gpio}, on={on_period}s, off={off_period}min)')
 
-        # --- 3. Inner pulse function (mirrors pump_aerophonics logic) -----------
-        def _pulse():
-            self.gpios.output(gpio, False)          # relay ON  (active-low board)
-            self.logger.info(f'{name}: GPIO {gpio} ON')
+        def _pulse(p):
+            pin, on_time = p['pin'], p['on_time']
+            self.gpios.output(pin, False)          # relay ON  (active-low board)
+            self.logger.info(f'{name}: GPIO {pin} ON')
 
-            for i in range(on_period):
-                if i == on_period - 1:
-                    self.gpios.output(gpio, True)   # relay OFF
-                    self.logger.info(f'{name}: GPIO {gpio} OFF')
+            for i in range(on_time):
+                if i == on_time - 1:
+                    self.gpios.output(pin, True)   # relay OFF
+                    self.logger.info(f'{name}: GPIO {pin} OFF')
                     break
                 sleep(1)
 
-        # --- 4. Dedicated scheduler (mirrors activate_aeroponics pattern) -------
-        job_schedule = schedule.Scheduler()
-        job_schedule.every(off_period).minutes.do(
-            self.runner, job=_pulse          # runner() launches _pulse in a thread
+        self._cycle_loop(
+            name,
+            is_active=lambda: self.general_jobs_active.get(name, False),
+            fire=_pulse,
+            fallback={'pin': int(gpio), 'on_time': int(on_period), 'interval': float(off_period)},
         )
-
-        # --- 5. Blocking loop - exits when deactivate_general(name) is called ---
-        while self.general_jobs_active.get(name, False):
-            job_schedule.run_pending()
-            sleep(1)
-
-        self.logger.info(f'{name} system control ## DEACTIVATED ##')
 
     ###########################################
     # Deactivation of GPIOs
