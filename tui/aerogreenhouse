@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Launcher della TUI di AeroGreenHouse.
+# Installato da tui/install.sh come link in ~/.local/bin/aerogreenhouse.
+#
+# Si sposta nella root del progetto (config.yaml e i manager usano percorsi
+# relativi) e avvia l'interfaccia. Se nella root esiste un virtualenv
+# (venv/ o .venv/) usa il suo Python, altrimenti python3 di sistema.
+
+set -e
+
+# Risolve il link simbolico per trovare la cartella vera dello script.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+TUI_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+PROJECT_DIR="$(dirname "$TUI_DIR")"
+
+cd "$PROJECT_DIR"
+
+PYTHON=python3
+for venv in venv .venv; do
+    if [ -x "$PROJECT_DIR/$venv/bin/python" ]; then
+        PYTHON="$PROJECT_DIR/$venv/bin/python"
+        break
+    fi
+done
+
+if ! "$PYTHON" -c "import textual" 2>/dev/null; then
+    echo "aerogreenhouse: manca la libreria Textual per $PYTHON." >&2
+    echo "Installala con: $PYTHON -m pip install -r $TUI_DIR/requirements.txt" >&2
+    echo "(su Raspberry Pi OS Bookworm senza venv aggiungi --break-system-packages)" >&2
+    exit 1
+fi
+
+exec "$PYTHON" -m tui.app "$@"

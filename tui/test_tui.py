@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""
+test_tui.py - Prova la TUI AeroGreenHouse SENZA Raspberry e senza hardware.
+
+Non va installato: si esegue direttamente dalla root del progetto (o da
+qualunque cartella) con
+
+    python3 tui/test_tui.py               # TUI interattiva in simulazione
+    TUI_SMOKE=1 python3 tui/test_tui.py   # test automatico headless, poi esce
+
+Riusa per intero l'ambiente simulato di tests/test_gui.py, senza
+modificarlo: importarlo basta a installare gli stub hardware (GPIO, sensori,
+camera), l'Arduino finto sulla porta seriale /dev/ttySIM0, i dati di esempio
+in tests/_gui_test_data/ e la configurazione con percorsi e intervalli brevi.
+
+'Scrivi config' (w) salva su tests/_gui_test_data/config_sim.yaml: il
+config.yaml reale non viene mai toccato.
+"""
+
+import asyncio
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(HERE)
+TESTS_DIR = os.path.join(PROJECT_ROOT, 'tests')
+sys.path.insert(0, TESTS_DIR)
+sys.path.insert(0, PROJECT_ROOT)
+os.chdir(PROJECT_ROOT)
+
+try:
+    import textual  # noqa: F401
+except ImportError:
+    print("Manca la libreria Textual: python3 -m pip install -r tui/requirements.txt")
+    sys.exit(1)
+
+# Import con effetti collaterali voluti: stub hardware, dati simulati, patch
+# di aeroHelper.load_config (vedi la docstring di tests/test_gui.py).
+import test_gui  # noqa: E402
+
+from tui.app import AeroTUI, run  # noqa: E402
+from tui.controller import Controller  # noqa: E402
+
+
+async def smoke(ctrl):
+    """Pilota automatico: visita tutte le schede, prova job, config e uscita."""
+    app = AeroTUI(ctrl, simulation=True)
+    errori = []
+
+    def check(cond, msg):
+        if not cond:
+            errori.append(msg)
+
+    async with app.run_test(size=(140, 45)) as pilot:
+        await pilot.pause()
+
+        # 1) Tutte le schede, con i tasti numerici e con ':'
+        for tasto in '1234567890':
+            await pilot.press(tasto)
+            await pilot.pause()
+            app._tick()
+        for nome in ('camera', 'log'):
+            await pilot.press('colon')
+            await pilot.pause()
+            for c in nome:
+                await pilot.press(c)
+            await pilot.press('enter')
+            await pilot.pause()
+            check(app.current_view().id == nome, f"':{nome}' non apre la scheda {nome}")
+            app._tick()
+
+        # 2) Job: attiva AEROPONICS con spazio
+        await pilot.press('4')
+        await pilot.pause()
+        check(app.current_view().id == 'jobs', 'tasto 4 non apre Job')
+        await pilot.press('space')
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        check(ctrl.job_running('AEROPONICS'), 'AEROPONICS non si e\' attivato')
+
+        # 3) Modifica dell'interval a job attivo (vale "al volo")
+        await pilot.press('e')
+        await pilot.pause()
+        inp = app.screen.query_one('#f-interval')
+        inp.value = '7'
+        await pilot.press('ctrl+s')
+        await pilot.pause()
+        check(ctrl.find_job('AEROPONICS')['interval'] == 7, 'interval non aggiornato')
+        check(ctrl.ah.jobs._read_job_params('AEROPONICS')['interval'] == 7,
+              'il JobsManager non vede il nuovo interval')
+
+        # 4) H2O: lettura immediata pH e avvio lettura periodica serbatoio
+        await pilot.press('8')
+        await pilot.pause()
+        await pilot.press('r')            # prima riga = gruppo SERBATOIO
+        await app.workers.wait_for_complete()
+        await pilot.press('space')
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        check(ctrl.ah.tank.is_running(), 'lettura serbatoio non avviata')
+
+        # 5) Processo personalizzato: avvio e arresto
+        pid = ctrl.store.processes[0]['id'] if ctrl.store.processes else None
+        if pid:
+            ctrl.custom.run(pid)
+            await asyncio.sleep(0.5)
+            check(ctrl.custom.is_active(pid), 'processo personalizzato non attivo')
+
+        # 6) Configurazione: modifica di un valore in memoria
+        ctrl.set_value('water.ph_min', '5.8')
+        check(ctrl.configs['water']['ph_min'] == 5.8, 'set_value non applicato')
+        check(ctrl.config_dirty, 'config non segnata come modificata')
+        await pilot.press('2')
+        await pilot.pause()
+        app._tick()
+
+        # 7) Uscita: compare la conferma, si risponde si'
+        await pilot.press('q')
+        await pilot.pause()
+        check(len(app.screen_stack) > 1, 'nessuna conferma di uscita con processi attivi')
+        await pilot.press('s')
+        await pilot.pause()
+
+    ctrl.shutdown()
+    check(ctrl.active_count() == 0, f"dopo lo shutdown restano {ctrl.active_count()} processi attivi")
+    check(not ctrl.job_running('AEROPONICS'), 'AEROPONICS ancora attivo dopo lo shutdown')
+    return errori
+
+
+def main():
+    ctrl = Controller(config_file=test_gui.SIM_CONFIG)
+
+    if os.environ.get('TUI_SMOKE'):
+        errori = asyncio.run(smoke(ctrl))
+        if errori:
+            print('[FALLITO] ' + '\n[FALLITO] '.join(errori))
+            return 1
+        print('[OK] TUI: schede, job, modifica al volo, letture, processi personalizzati '
+              'e uscita funzionano (simulazione).')
+        return 0
+
+    run(ctrl, simulation=True)
+    print(f"Dati e log simulati in: {test_gui.TEST_DATA_DIR}")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
