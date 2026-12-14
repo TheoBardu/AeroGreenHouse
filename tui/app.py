@@ -13,15 +13,22 @@ Navigazione:
     1..9, 0        salto diretto alle prime dieci schede
     :              comando (es. :h2o, :log)
     ?              aiuto
-    q / Ctrl+C     esci: TUTTI i processi vengono fermati
+    q / :quit      quit: chiude la TUI e ferma TUTTI i processi
+    d / :exit      exit: chiude la TUI, i processi continuano in background
 
-I job e le letture girano in thread di questo processo, come con la GUI:
-chiudendo la TUI si fermano. Per tenerla viva dopo la disconnessione SSH,
-avviarla dentro tmux/screen.
+I job e le letture girano in thread di questo processo, come con la GUI.
+Il comando `aerogreenhouse` avvia questo processo dentro una sessione tmux
+dedicata (variabile AEROGREENHOUSE_TMUX=1): "exit" stacca il terminale dalla
+sessione (detach) e il processo resta vivo, anche dopo la disconnessione SSH;
+rilanciando `aerogreenhouse` ci si ricollega. Avviata senza tmux
+(python3 -m tui.app) l'exit non e' disponibile e chiudere ferma tutto.
 """
 
 import asyncio
+import os
+import select
 import signal
+import subprocess
 import sys
 from datetime import datetime
 
@@ -66,7 +73,15 @@ HELP_TEXT = """\
   1..9, 0       salto diretto (1 = Riepilogo … 0 = Camera)
   :nome         salto per nome, es. :h2o  :job  :log  :config
   ?             questo aiuto
-  q / Ctrl+C    esci (ferma tutti i processi e spegne i relè)
+
+[b]USCITA[/b]
+  d  / :exit    esci dalla TUI lasciando i processi attivi in background;
+                riaprila con il comando aerogreenhouse
+  q  / :quit    esci e ferma tutti i processi (spegne i relè)
+  Ctrl+C        come d se la TUI è stata aperta con aerogreenhouse,
+                altrimenti come q
+  Da shell:     aerogreenhouse stop    ferma tutto senza aprire la TUI
+                aerogreenhouse status  dice se è in esecuzione
 
 [b]DENTRO LE SCHEDE[/b] (i tasti disponibili sono sempre nella barra in basso)
   spazio        attiva/disattiva il processo della riga selezionata
@@ -80,9 +95,15 @@ HELP_TEXT = """\
 [b]NOTE[/b]
   • Le modifiche a interval / on time di un job attivo valgono dal ciclo successivo.
   • Le modifiche in Configurazione valgono subito; w le rende permanenti.
-  • Chiudendo la TUI tutti i processi si fermano: per lasciarli girare
-    dopo la disconnessione SSH avviala dentro tmux o screen.
+  • Se la connessione SSH cade la TUI resta in esecuzione come con d.
 """
+
+# Variabile impostata dal launcher quando la TUI gira nella sessione tmux.
+TMUX_ENV = 'AEROGREENHOUSE_TMUX'
+
+# Comandi ':' per uscire, oltre ai nomi delle schede.
+QUIT_COMMANDS = ('quit', 'q')
+EXIT_COMMANDS = ('exit', 'detach')
 
 
 class AeroTUI(App):
@@ -120,7 +141,8 @@ class AeroTUI(App):
     """
 
     BINDINGS = [
-        Binding('q', 'quit_app', 'Esci'),
+        Binding('d', 'detach', 'Esci (processi attivi)'),
+        Binding('q', 'quit_app', 'Quit (ferma tutto)'),
         Binding('ctrl+c', 'force_quit', 'Esci', show=False, priority=True),
         Binding('question_mark', 'help', 'Aiuto'),
         Binding('colon', 'command', 'Comando :'),
@@ -130,10 +152,17 @@ class AeroTUI(App):
     ] + [Binding(str((i + 1) % 10), f"show('{key}')", show=False)
          for i, (key, *_rest) in enumerate(SCREENS[:10])]
 
-    def __init__(self, ctrl, simulation=False):
+    def __init__(self, ctrl, simulation=False, detachable=None):
+        """
+        :param detachable: True se la TUI gira nella sessione tmux del launcher
+                           (exit possibile). None = deciso da AEROGREENHOUSE_TMUX.
+        """
         super().__init__()
         self.ctrl = ctrl
         self.simulation = simulation
+        if detachable is None:
+            detachable = os.environ.get(TMUX_ENV) == '1'
+        self.detachable = detachable
         self._aliases = {}
         for key, label, _cls, alias in SCREENS:
             for nome in (key, label.lower(), *alias):
@@ -158,8 +187,10 @@ class AeroTUI(App):
         self.query_one('#sidebar', ListView).focus()
         self._update_topbar()
         self.set_interval(REFRESH_S, self._tick)
-        # Chiusura della sessione SSH (SIGHUP) o kill (SIGTERM): uscita pulita,
-        # cosi' lo shutdown spegne comunque relè e processi.
+        # SIGTERM (aerogreenhouse stop, spegnimento del sistema) o SIGHUP
+        # (terminale chiuso senza tmux, kill-session): uscita pulita, cosi' lo
+        # shutdown spegne comunque relè e processi. Nella sessione tmux la
+        # caduta dell'SSH non arriva qui: tmux tiene vivo il processo.
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGHUP):
             try:
@@ -244,6 +275,12 @@ class AeroTUI(App):
         def vai(nome):
             if not nome:
                 return
+            if nome in QUIT_COMMANDS:
+                self.action_quit_app()
+                return
+            if nome in EXIT_COMMANDS:
+                self.action_detach()
+                return
             key = self._aliases.get(nome)
             if key is None:
                 # prefisso univoco: ':h2' -> h2o
@@ -254,7 +291,8 @@ class AeroTUI(App):
             else:
                 self.action_show(key)
 
-        self.push_screen(CommandScreen(sorted(self._aliases)), vai)
+        nomi = sorted({*self._aliases, *QUIT_COMMANDS, *EXIT_COMMANDS})
+        self.push_screen(CommandScreen(nomi), vai)
 
     def action_help(self):
         self.push_screen(TextScreen('Aiuto - AeroGreenHouse TUI', HELP_TEXT))
@@ -297,7 +335,7 @@ class AeroTUI(App):
     # ------------------------------------------------------------------
     # Con una finestra modale aperta i tasti globali (q, numeri, ':', '?')
     # non devono agire sulla schermata sotto.
-    _GLOBAL_ACTIONS = ('quit_app', 'show', 'command', 'help', 'focus_sidebar')
+    _GLOBAL_ACTIONS = ('quit_app', 'detach', 'show', 'command', 'help', 'focus_sidebar')
 
     def check_action(self, action, parameters):
         if action in self._GLOBAL_ACTIONS and len(self.screen_stack) > 1:
@@ -305,10 +343,42 @@ class AeroTUI(App):
         return True
 
     def action_force_quit(self):
-        """Ctrl+C: funziona ovunque, anche con una finestra aperta."""
+        """
+        Ctrl+C: funziona ovunque, anche con una finestra aperta. Nella sessione
+        tmux fa exit (un Ctrl+C per abitudine non deve fermare la serra).
+        """
         while len(self.screen_stack) > 1:
             self.pop_screen()
-        self.action_quit_app()
+        if self.detachable:
+            self.action_detach()
+        else:
+            self.action_quit_app()
+
+    def action_detach(self):
+        """Exit: chiude l'interfaccia lasciando attivi tutti i processi."""
+        if not self.detachable:
+            self.notify("L'uscita lasciando attivi i processi funziona solo aprendo la TUI "
+                        "con il comando aerogreenhouse. Con q esci e fermi tutto.",
+                        severity='warning', timeout=6)
+            return
+        err = self._tmux_detach()
+        if err:
+            self.notify(f"Uscita non riuscita: {err}", severity='error', title='Errore')
+
+    def _tmux_detach(self):
+        """
+        Stacca il terminale dalla sessione tmux: il processo (e con lui job e
+        letture) resta vivo. $TMUX, ereditata dal pannello, indica il server
+        dedicato del launcher. Ritorna None se riuscito, altrimenti il motivo.
+        """
+        try:
+            r = subprocess.run(['tmux', 'detach-client'], capture_output=True, text=True,
+                               timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)
+        if r.returncode != 0:
+            return (r.stderr or r.stdout).strip() or f"tmux ha risposto {r.returncode}"
+        return None
 
     def action_quit_app(self):
         n = self.ctrl.active_count()
@@ -323,8 +393,10 @@ class AeroTUI(App):
         if not avvisi:
             self.exit()
             return
-        self.push_screen(ConfirmScreen('\n\n'.join(avvisi) + '\n\nUscire comunque?',
-                                       'Uscita'),
+        if self.detachable:
+            avvisi.append("Per uscire lasciando i processi attivi usa d.")
+        self.push_screen(ConfirmScreen('\n\n'.join(avvisi) + '\n\nFermare tutto e uscire?',
+                                       'Quit'),
                          lambda ok: ok and self.exit())
 
 
@@ -342,6 +414,14 @@ def main():
         ctrl = Controller()
     except Exception as e:
         print(f"Avvio non riuscito: {e}", file=sys.stderr)
+        if os.environ.get(TMUX_ENV) == '1':
+            # Nella sessione tmux il pannello si chiuderebbe subito con il
+            # messaggio: lo si lascia leggere (Invio, o 60 s).
+            print("Premi Invio per chiudere.", file=sys.stderr, flush=True)
+            try:
+                select.select([sys.stdin], [], [], 60)
+            except (OSError, ValueError):
+                pass
         return 1
     run(ctrl)
     return 0

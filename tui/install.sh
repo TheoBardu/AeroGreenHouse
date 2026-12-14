@@ -42,5 +42,13 @@ if ! "$PYTHON" -c "import textual" 2>/dev/null; then
     echo "    $PYTHON -m pip install --break-system-packages -r $TUI_DIR/requirements.txt   # Raspberry Pi OS Bookworm senza venv"
 fi
 
+# tmux tiene vivi i processi quando la TUI viene chiusa con "exit" (tasto d)
+# o quando cade la connessione SSH.
+if ! command -v tmux >/dev/null 2>&1; then
+    echo
+    echo "Manca tmux, necessario per lasciare i processi attivi a TUI chiusa. Installalo con:"
+    echo "    sudo apt install tmux"
+fi
+
 echo
-echo "Avvia con: aerogreenhouse"
+echo "Avvia con: aerogreenhouse   (aerogreenhouse --help per gli altri comandi)"

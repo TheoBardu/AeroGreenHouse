@@ -2,7 +2,8 @@
 
 Interfaccia navigabile da tastiera, in stile **K9S**, che porta nel terminale quello che
 fa `gui.py`: valori dei sensori, attivazione/disattivazione di job e processi, modifica dei
-parametri, processi personalizzati, configurazione e log. Funziona via SSH, senza display.
+parametri, processi personalizzati, configurazione e log. Funziona via SSH, senza display, e si
+può chiudere lasciando i processi attivi in background (vedi "Apertura e chiusura").
 
 Non modifica nessun file esistente: usa `aeroHelper` e i manager di `managers_classes/`
 esattamente come la GUI e la shell `main.py`.
@@ -13,6 +14,7 @@ esattamente come la GUI e la shell `main.py`.
 
 ```bash
 cd /home/fishnplants/Desktop/codes/python/AeroGreenHouse
+sudo apt install tmux                               # tiene vivi i processi a TUI chiusa
 python3 -m pip install -r tui/requirements.txt      # Textual
 bash tui/install.sh                                 # crea il comando `aerogreenhouse`
 ```
@@ -24,17 +26,43 @@ bash tui/install.sh                                 # crea il comando `aerogreen
   nel `PATH` lo script dice cosa aggiungere a `~/.bashrc`.
 - Disinstallazione: `rm ~/.local/bin/aerogreenhouse`.
 
-## Avvio
+## Apertura e chiusura
+
+La TUI gira in background in una sessione `tmux` dedicata, avviata e gestita dal comando
+`aerogreenhouse`. Ci si può collegare via SSH, aprirla, chiuderla e riaprirla quando si vuole:
+i processi (job, letture, camera, clima, processi personalizzati) restano attivi finché non si
+sceglie di fermarli.
+
+| Comando / tasto | Effetto |
+|---|---|
+| `aerogreenhouse` | apre la TUI. Se è già in esecuzione ci si ricollega e si ritrova lo stato attuale, altrimenti la avvia |
+| `d` oppure `:exit` | **exit**: chiude l'interfaccia, i processi continuano in background |
+| `q` oppure `:quit` | **quit**: chiude l'interfaccia e **ferma tutti i processi**, spegnendo i relè. Chiede conferma se ci sono processi attivi o config non salvata |
+| `Ctrl+C` | come `d` (un Ctrl+C dato per abitudine non ferma la serra) |
+| connessione SSH che cade | come `d`: i processi continuano |
+| `aerogreenhouse stop` | ferma tutto senza aprire la TUI (stesso arresto ordinato di `q`) |
+| `aerogreenhouse status` | dice se è in esecuzione |
+| `aerogreenhouse start` | la avvia in background senza aprirla |
+| `aerogreenhouse run` | la esegue in primo piano senza tmux, come prima: chiudendola si ferma tutto e `d` non è disponibile |
+
+Avvio automatico all'accensione del Raspberry, con i processi da riattivare poi dalla TUI:
 
 ```bash
-aerogreenhouse
+crontab -e
+# aggiungere la riga:
+@reboot $HOME/.local/bin/aerogreenhouse start
 ```
 
-Equivalente, dalla root del progetto: `python3 -m tui.app`.
-
-> **Chiudendo l'interfaccia si fermano tutti i processi** (job, letture, camera, clima,
-> processi personalizzati) e i relè vengono spenti. Per lasciare tutto in funzione dopo la
-> disconnessione SSH avviare `aerogreenhouse` dentro `tmux` o `screen`.
+Note:
+- La TUI tiene in memoria anche le modifiche alla configurazione non scritte con `w`: con `d`
+  non si perdono, con `q` sì.
+- Se due persone sono collegate insieme vedono la stessa TUI.
+- Mentre la TUI è in esecuzione, anche in background, non avviare `gui.py` o `main.py`:
+  userebbero gli stessi GPIO e le stesse porte seriali.
+- I processi girano dentro il processo della TUI: se la TUI va in errore e si chiude, si
+  fermano anche loro.
+- Il server tmux è separato (`tmux -L aerogreenhouse`, configurazione in `tui/tmux.conf`):
+  le sessioni tmux personali non vengono toccate.
 
 ---
 
@@ -48,7 +76,8 @@ Equivalente, dalla root del progetto: `python3 -m tui.app`.
 | `1`…`9`, `0` | salto diretto alle prime dieci schede |
 | `:` + nome | salto per nome (`:h2o`, `:job`, `:log`, `:camera`…), `Tab` completa |
 | `?` | aiuto |
-| `q`, `Ctrl+C` | esce (chiede conferma se ci sono processi attivi o config non salvata) |
+| `d`, `Ctrl+C` | esce lasciando attivi i processi |
+| `q` | esce e ferma tutto (chiede conferma se ci sono processi attivi o config non salvata) |
 
 Dentro le schede i tasti disponibili sono sempre nella barra in basso:
 
@@ -94,12 +123,17 @@ python3 -m pip install -r tui/requirements.txt
 python3 tui/test_tui.py
 ```
 
+Per provare anche l'uscita in background serve tmux (`brew install tmux` su Mac):
+`tui/aerogreenhouse --sim` apre la simulazione in una sessione separata
+(`aerogreenhouse-sim`); valgono anche `--sim stop`, `--sim status`, `--sim start`.
+
 Riusa l'ambiente simulato di `tests/test_gui.py` (stub di GPIO e sensori, Arduino finto,
 dati di esempio in `tests/_gui_test_data/`). `w` scrive su
 `tests/_gui_test_data/config_sim.yaml`: il `config.yaml` reale non viene toccato.
 
 Test automatico headless (visita le schede, attiva un job, ne modifica l'interval al volo,
-avvia letture e un processo personalizzato, esce e verifica che tutto sia fermo):
+avvia letture e un processo personalizzato, prova `d`/`:exit`/`Ctrl+C` che lasciano tutto attivo,
+poi esce con `q` e verifica che tutto sia fermo):
 
 ```bash
 TUI_SMOKE=1 python3 tui/test_tui.py
@@ -111,8 +145,9 @@ TUI_SMOKE=1 python3 tui/test_tui.py
 
 | File | Ruolo |
 |---|---|
-| `aerogreenhouse` | launcher: va nella root del progetto, sceglie il Python (venv se presente), avvia `tui.app` |
-| `install.sh` | crea il link `~/.local/bin/aerogreenhouse` |
+| `aerogreenhouse` | launcher: va nella root del progetto, sceglie il Python (venv se presente), avvia `tui.app` nella sessione tmux o vi si ricollega; `start`/`stop`/`status`/`run` |
+| `tmux.conf` | configurazione del server tmux dedicato (niente barra di stato, Esc immediato, colori) |
+| `install.sh` | crea il link `~/.local/bin/aerogreenhouse` e controlla Textual e tmux |
 | `app.py` | applicazione Textual: barra superiore, elenco schede, navigazione, uscita sicura |
 | `controller.py` | unico punto di contatto con `aeroHelper`: catalogo processi, job, letture, config, shutdown |
 | `custom_runner.py` | esecuzione dei processi personalizzati con thread (la GUI usa `root.after` di Tk) |

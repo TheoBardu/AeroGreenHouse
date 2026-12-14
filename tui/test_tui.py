@@ -44,7 +44,7 @@ from tui.controller import Controller  # noqa: E402
 
 async def smoke(ctrl):
     """Pilota automatico: visita tutte le schede, prova job, config e uscita."""
-    app = AeroTUI(ctrl, simulation=True)
+    app = AeroTUI(ctrl, simulation=True, detachable=False)
     errori = []
 
     def check(cond, msg):
@@ -114,7 +114,46 @@ async def smoke(ctrl):
         await pilot.pause()
         app._tick()
 
-        # 7) Uscita: compare la conferma, si risponde si'
+        # 7) Exit (d): fuori da tmux non e' disponibile, la TUI resta aperta
+        await pilot.press('d')
+        await pilot.pause()
+        check(app.is_running, "d senza tmux ha chiuso la TUI")
+        check(ctrl.job_running('AEROPONICS'), "d senza tmux ha fermato AEROPONICS")
+
+        # 8) Exit nella sessione tmux (detach simulato): la TUI chiede il
+        #    detach e non esce, i processi restano attivi. Anche :exit e Ctrl+C.
+        detach_chiamati = []
+        app.detachable = True
+        app._tmux_detach = lambda: detach_chiamati.append(1)
+        await pilot.press('d')
+        await pilot.pause()
+        await pilot.press('colon')
+        await pilot.pause()
+        for c in 'exit':
+            await pilot.press(c)
+        await pilot.press('enter')
+        await pilot.pause()
+        await pilot.press('ctrl+c')
+        await pilot.pause()
+        check(len(detach_chiamati) == 3,
+              f"detach richiesto {len(detach_chiamati)} volte invece di 3 (d, :exit, Ctrl+C)")
+        check(app.is_running, "l'exit ha chiuso il processo della TUI")
+        check(ctrl.job_running('AEROPONICS'), "l'exit ha fermato AEROPONICS")
+        check(ctrl.ah.tank.is_running(), "l'exit ha fermato la lettura serbatoio")
+
+        # 9) :quit apre la conferma di arresto; Esc la annulla
+        await pilot.press('colon')
+        await pilot.pause()
+        for c in 'quit':
+            await pilot.press(c)
+        await pilot.press('enter')
+        await pilot.pause()
+        check(len(app.screen_stack) > 1, ':quit non chiede conferma con processi attivi')
+        await pilot.press('escape')
+        await pilot.pause()
+        check(app.is_running and len(app.screen_stack) == 1, 'Esc sulla conferma di :quit')
+
+        # 10) Quit (q): compare la conferma, si risponde si'
         await pilot.press('q')
         await pilot.pause()
         check(len(app.screen_stack) > 1, 'nessuna conferma di uscita con processi attivi')

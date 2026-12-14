@@ -2,9 +2,17 @@
 # Launcher della TUI di AeroGreenHouse.
 # Installato da tui/install.sh come link in ~/.local/bin/aerogreenhouse.
 #
-# Si sposta nella root del progetto (config.yaml e i manager usano percorsi
-# relativi) e avvia l'interfaccia. Se nella root esiste un virtualenv
-# (venv/ o .venv/) usa il suo Python, altrimenti python3 di sistema.
+# La TUI gira dentro una sessione tmux su un server dedicato: chiudere
+# l'interfaccia con "exit" (tasto d) o perdere la connessione SSH lascia il
+# processo vivo, e con lui job e letture. Rilanciando il comando ci si
+# ricollega e si ritrova lo stato attuale.
+#
+#   aerogreenhouse            apre la TUI (la avvia se non e' in esecuzione)
+#   aerogreenhouse start      la avvia in background senza aprirla
+#   aerogreenhouse stop       ferma tutti i processi e chiude la TUI
+#   aerogreenhouse status     dice se e' in esecuzione
+#   aerogreenhouse run        la esegue in primo piano senza tmux (chiudendo si ferma tutto)
+#   aerogreenhouse --sim ...  come sopra, con la simulazione (tui/test_tui.py)
 
 set -e
 
@@ -18,6 +26,39 @@ done
 TUI_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 PROJECT_DIR="$(dirname "$TUI_DIR")"
 
+usage() {
+    cat <<EOF
+Uso: aerogreenhouse [--sim] [open|start|stop|status|run]
+
+  (nessuno) / open   apre la TUI; se non e' in esecuzione la avvia
+  start              avvia la TUI in background senza aprirla
+  stop               ferma tutti i processi e chiude la TUI
+  status             dice se la TUI e' in esecuzione
+  run                esegue la TUI in primo piano senza tmux
+                     (chiudendola si ferma tutto)
+  --sim              usa la simulazione senza hardware (tui/test_tui.py)
+
+Dentro la TUI:  d = esci lasciando i processi attivi,  q = esci e ferma tutto
+EOF
+}
+
+SESSION=aerogreenhouse
+NAME=aerogreenhouse          # come si richiama il comando, per i messaggi
+APP=(-m tui.app)
+if [ "${1:-}" = "--sim" ]; then
+    SESSION=aerogreenhouse-sim
+    NAME="aerogreenhouse --sim"
+    APP=("$TUI_DIR/test_tui.py")
+    shift
+fi
+CMD="${1:-open}"
+
+case "$CMD" in
+    open|start|stop|status|run) ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
 cd "$PROJECT_DIR"
 
 PYTHON=python3
@@ -28,11 +69,93 @@ for venv in venv .venv; do
     fi
 done
 
-if ! "$PYTHON" -c "import textual" 2>/dev/null; then
-    echo "aerogreenhouse: manca la libreria Textual per $PYTHON." >&2
-    echo "Installala con: $PYTHON -m pip install -r $TUI_DIR/requirements.txt" >&2
-    echo "(su Raspberry Pi OS Bookworm senza venv aggiungi --break-system-packages)" >&2
+check_textual() {
+    if ! "$PYTHON" -c "import textual" 2>/dev/null; then
+        echo "aerogreenhouse: manca la libreria Textual per $PYTHON." >&2
+        echo "Installala con: $PYTHON -m pip install -r $TUI_DIR/requirements.txt" >&2
+        echo "(su Raspberry Pi OS Bookworm senza venv aggiungi --break-system-packages)" >&2
+        exit 1
+    fi
+}
+
+if [ "$CMD" = "run" ]; then
+    check_textual
+    exec "$PYTHON" "${APP[@]}"
+fi
+
+if ! command -v tmux >/dev/null 2>&1; then
+    echo "aerogreenhouse: serve tmux per tenere attivi i processi quando la TUI e' chiusa." >&2
+    echo "Installalo con: sudo apt install tmux" >&2
+    echo "(oppure 'aerogreenhouse run' per usarla senza tmux: chiudendola si ferma tutto)" >&2
     exit 1
 fi
 
-exec "$PYTHON" -m tui.app "$@"
+# Server tmux dedicato: non interferisce con le sessioni tmux personali.
+tmx() { tmux -L aerogreenhouse -f "$TUI_DIR/tmux.conf" "$@"; }
+running() { tmx has-session -t "=$SESSION" 2>/dev/null; }
+
+start_session() {
+    check_textual
+    # Il percorso del progetto puo' contenere spazi o '&': si quota tutto.
+    local cmd
+    cmd="exec env AEROGREENHOUSE_TMUX=1 COLORTERM=truecolor $(printf '%q ' "$PYTHON" "${APP[@]}")"
+    tmx new-session -d -s "$SESSION" -c "$PROJECT_DIR" -x 160 -y 48 "$cmd"
+}
+
+attach() {
+    # TMUX= consente di aprirla anche da dentro un'altra sessione tmux.
+    TMUX= tmx attach-session -t "=$SESSION" || true
+    if running; then
+        echo "TUI chiusa: i processi continuano in background."
+        echo "Riaprila con: $NAME    -    Ferma tutto con: $NAME stop"
+    else
+        echo "AeroGreenHouse arrestato: tutti i processi sono fermi."
+    fi
+}
+
+stop_session() {
+    if ! running; then
+        echo "AeroGreenHouse non e' in esecuzione."
+        return 0
+    fi
+    local pid
+    pid="$(tmx display-message -p -t "=$SESSION:" '#{pane_pid}')"
+    echo "Arresto di AeroGreenHouse: fermo tutti i processi e spengo i relè..."
+    # SIGTERM: stessa uscita ordinata del tasto q (processi fermati, relè spenti).
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        running || { echo "Fatto: tutti i processi sono fermi."; return 0; }
+        sleep 0.5
+    done
+    echo "La TUI non si e' chiusa entro 20 s: chiudo la sessione." >&2
+    tmx kill-session -t "=$SESSION" 2>/dev/null || true
+    return 1
+}
+
+case "$CMD" in
+    open)
+        if ! running; then
+            start_session
+        fi
+        attach
+        ;;
+    start)
+        if running; then
+            echo "AeroGreenHouse e' gia' in esecuzione. Aprilo con: $NAME"
+        else
+            start_session
+            echo "AeroGreenHouse avviato in background. Aprilo con: $NAME"
+        fi
+        ;;
+    stop)
+        stop_session
+        ;;
+    status)
+        if running; then
+            echo "AeroGreenHouse e' in esecuzione. Aprilo con: $NAME"
+        else
+            echo "AeroGreenHouse non e' in esecuzione."
+            exit 3
+        fi
+        ;;
+esac
