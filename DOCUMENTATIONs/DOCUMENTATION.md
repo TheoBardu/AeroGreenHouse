@@ -460,6 +460,8 @@ plant_growth:
 camera:
   separation_hours: 2   # [ore] tempo tra uno scatto e il successivo
   saving_dir: /home/fishnplants/Desktop/data/IMG/
+  exposure_time_us: 500000   # [µs] tempo di esposizione; 0 o assente = automatica
+  analogue_gain: 1.0         # guadagno analogico, solo con esposizione manuale
 Daily_Data:
   th_data_dir:     /home/fishnplants/Desktop/data/TH/
   water_data_dir:  /home/fishnplants/Desktop/data/WATER/
@@ -522,9 +524,10 @@ error_log:              # §11
 `interval` (job) è in **minuti**, `on_time` in **secondi**, `dht22.read_interval`,
 `water.*_read_interval`, `tank.read_interval` e `spectro.read_interval` in **secondi**,
 `ir_control.control_time` e `time_max_on` in **minuti**,
-`plant_growth.read_interval_days` in **giorni** e `camera.separation_hours` in **ore** —
-quattro unità di tempo diverse nello stesso file. I campi aggiunti più di recente
-portano l'unità nel nome (`_days`, `_hours`) proprio per questo; i più vecchi no.
+`plant_growth.read_interval_days` in **giorni**, `camera.separation_hours` in **ore** e
+`camera.exposure_time_us` in **microsecondi** (ma in secondi nella GUI) —
+cinque unità di tempo diverse nello stesso file. I campi aggiunti più di recente
+portano l'unità nel nome (`_days`, `_hours`, `_us`) proprio per questo; i più vecchi no.
 
 Il campo `what_type` discrimina il comportamento: `pump` → pin in uscita e job avviabile;
 `sensor` → pin in ingresso, escluso dall'elenco dei processi.
@@ -2207,13 +2210,36 @@ reso "Disattiva acquisizione" senza effetto fino allo scatto successivo.
 Ogni scatto produce **due file**: uno storico con timestamp
 (`YYYY-MM-DD_HH-MM-SS.jpg`) e una copia a nome fisso `image.jpg`, che è quella che
 `uploader.py` carica su GitHub — il nome fisso permette al sito di puntare sempre allo
-stesso URL per l'ultima foto.
+stesso URL per l'ultima foto. Lo scatto è **uno solo**: `image.jpg` è una copia del file
+con timestamp, quindi le due foto sono identiche e le pose lunghe non raddoppiano i tempi.
+
+**Tempo di esposizione.** `camera.exposure_time_us` (in µs) e `camera.analogue_gain`
+(default 1.0) fissano l'esposizione. Se `exposure_time_us` è assente, vuoto o **0**,
+l'esposizione resta automatica e il guadagno viene ignorato. Nella tab Config il campo
+"Esposizione (s)" è in secondi e viene convertito in µs al salvataggio; il nuovo valore
+vale dallo scatto successivo, senza riavviare.
+
+Con l'esposizione manuale `take_picture()`:
+
+1. configura la camera una prima volta e legge i limiti del sensore da
+   `camera_controls["ExposureTime"]` — prima di `configure()` possono essere provvisori e
+   taglierebbero le pose lunghe. Un valore fuori limite viene ridotto, con un warning nel log;
+2. riconfigura con `AeEnable: False`, `ExposureTime`, `AnalogueGain` e
+   `FrameDurationLimits` pari all'esposizione;
+3. scarta fino a 5 frame, finché l'`ExposureTime` dei metadata è entro il 5% del valore
+   richiesto: i primi possono avere ancora la vecchia esposizione.
+
+In automatico aspetta invece un secondo, perché l'esposizione si assesti. In entrambi i
+casi il log riporta l'esposizione reale dello scatto.
 
 ### 14.2 Anteprima dal vivo
 
 `start_preview()` / `stop_preview()` / `toggle_preview()` / `is_previewing()` — apre la
 finestra `Preview.QTGL` e la tiene aperta finché non viene chiusa. Non c'è più un timer
 fisso: prima `camera.py` mostrava l'anteprima per 60 secondi esatti e poi usciva.
+
+L'anteprima usa la stessa esposizione delle foto: con 0,5 s si aggiorna circa due volte al
+secondo.
 
 ### 14.3 Perché i due usi si escludono a vicenda
 

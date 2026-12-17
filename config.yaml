@@ -41,6 +41,8 @@ plant_growth:
 camera:
   separation_hours: 2
   saving_dir: /home/fishnplants/Desktop/data/IMG/
+  exposure_time_us: 500000
+  analogue_gain: 1.0
 Daily_Data:
   th_data_dir: /home/fishnplants/Desktop/data/TH/
   water_data_dir: /home/fishnplants/Desktop/data/WATER/

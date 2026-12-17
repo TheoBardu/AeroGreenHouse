@@ -864,11 +864,28 @@ class AeroGreenHouseGUI:
         ttk.Entry(camera_cfg_frame, textvariable=self.camera_hours_var, width=10).grid(
             row=0, column=1, sticky=tk.W)
 
-        ttk.Label(camera_cfg_frame, text="Directory foto:").grid(row=1, column=0, sticky=tk.W)
+        ttk.Label(camera_cfg_frame, text="Esposizione (s):").grid(row=1, column=0, sticky=tk.W)
+        self.camera_exposure_var = tk.StringVar(value=self._camera_exposure_text(cam))
+        ttk.Entry(camera_cfg_frame, textvariable=self.camera_exposure_var, width=10).grid(
+            row=1, column=1, sticky=tk.W)
+
+        ttk.Label(camera_cfg_frame, text="Guadagno analogico:").grid(
+            row=1, column=2, sticky=tk.W, padx=(20, 0))
+        self.camera_gain_var = tk.StringVar(value=str(cam.get('analogue_gain', 1.0)))
+        ttk.Entry(camera_cfg_frame, textvariable=self.camera_gain_var, width=10).grid(
+            row=1, column=3, sticky=tk.W)
+
+        ttk.Label(camera_cfg_frame,
+                  text="Esposizione 0 (0 µs) o vuota = esposizione automatica; "
+                       "il guadagno vale solo con esposizione manuale.",
+                  foreground=self.COL_FAINT).grid(row=2, column=0, columnspan=4,
+                                                  sticky=tk.W, pady=(4, 4))
+
+        ttk.Label(camera_cfg_frame, text="Directory foto:").grid(row=3, column=0, sticky=tk.W)
         self.camera_dir_var = tk.StringVar(
             value=cam.get('saving_dir', '/home/fishnplants/Desktop/data/IMG/'))
         ttk.Entry(camera_cfg_frame, textvariable=self.camera_dir_var, width=50).grid(
-            row=1, column=1, columnspan=3, sticky=tk.EW)
+            row=3, column=1, columnspan=3, sticky=tk.EW)
 
         # Frame per Daily Data (elaborazione giornaliera T/H/VPD)
         daily_cfg_frame = self._card(parent, "Daily Data — elaborazione giornaliera T/H/VPD")
@@ -2812,6 +2829,26 @@ class AeroGreenHouseGUI:
             })
         return boards
 
+    @staticmethod
+    def _camera_exposure_text(cam):
+        """Esposizione della sezione camera in secondi; '0' se automatica."""
+        exp_us = cam.get('exposure_time_us') or 0
+        return str(exp_us / 1_000_000) if exp_us > 0 else '0'
+
+    def _read_camera_exposure(self):
+        """
+        Legge esposizione e guadagno dalla card Camera.
+
+        :return: (esposizione in µs, guadagno); 0 µs = esposizione automatica
+        :raises ValueError: se un valore non e' un numero o e' fuori range
+        """
+        exp_s = float(self.camera_exposure_var.get().strip() or 0)
+        gain = float(self.camera_gain_var.get().strip() or 1.0)
+        # Scritti cosi' i confronti scartano anche 'nan' e 'inf'
+        if not 0 <= exp_s < float('inf') or not 0 < gain < float('inf'):
+            raise ValueError("esposizione o guadagno non validi")
+        return round(exp_s * 1_000_000), gain
+
     def save_config_changes(self):
         """Salva i cambiamenti della configurazione"""
         try:
@@ -2878,6 +2915,9 @@ class AeroGreenHouseGUI:
             self.config.setdefault('camera', {})
             self.config['camera']['separation_hours'] = int(self.camera_hours_var.get())
             self.config['camera']['saving_dir'] = self.camera_dir_var.get()
+            exp_us, gain = self._read_camera_exposure()
+            self.config['camera']['exposure_time_us'] = exp_us
+            self.config['camera']['analogue_gain'] = gain
 
             # Sezione elaborazione giornaliera (Daily_Data)
             self.config.setdefault('Daily_Data', {})
@@ -2893,6 +2933,7 @@ class AeroGreenHouseGUI:
             self.ah.configs['water'] = self.config['water']
             self.ah.configs['tank'] = self.config['tank']
             self.ah.configs['plant_growth'] = self.config['plant_growth']
+            self.ah.configs['camera'] = self.config['camera']
             self.ah.arduino.reload()
         except ValueError:
             messagebox.showerror("Errore", "Inserire valori validi. Verificare i numeri.")
@@ -2957,6 +2998,8 @@ class AeroGreenHouseGUI:
 
         cam = self.config.get('camera', {})
         self.camera_hours_var.set(str(cam.get('separation_hours', 2)))
+        self.camera_exposure_var.set(self._camera_exposure_text(cam))
+        self.camera_gain_var.set(str(cam.get('analogue_gain', 1.0)))
         self.camera_dir_var.set(cam.get('saving_dir', '/home/fishnplants/Desktop/data/IMG/'))
 
         dd = self.config.get('Daily_Data', {})

@@ -352,8 +352,31 @@ def _install_hardware_stubs():
     class _Picamera2:
         sensor_resolution = (640, 480)
 
-        def create_still_configuration(self, **k): return dict(k)
-        def configure(self, *a, **k): pass
+        # Esposizione [us] scelta dall'automatismo quando non e' manuale
+        AUTO_EXPOSURE = 10000
+
+        def __init__(self):
+            # Come libcamera: prima di configure() i limiti sono provvisori
+            self.camera_controls = {"ExposureTime": (1, 66666, 20000)}
+            self._controls = {}
+            self._exposure = self.AUTO_EXPOSURE
+
+        def create_still_configuration(self, main=None, controls=None):
+            return {"main": main, "controls": controls or {}}
+
+        def create_preview_configuration(self, main=None, controls=None):
+            return {"main": main, "controls": controls or {}}
+
+        def configure(self, config):
+            self._controls = config["controls"]
+            self.camera_controls = {"ExposureTime": (60, 10000000, 20000)}
+
+        def capture_metadata(self):
+            # Il primo frame ha ancora la vecchia esposizione, poi quella richiesta
+            metadata = {"ExposureTime": self._exposure}
+            self._exposure = self._controls.get("ExposureTime", self.AUTO_EXPOSURE)
+            return metadata
+
         def start(self, *a, **k): pass
         def stop(self, *a, **k): pass
         def start_preview(self, *a, **k):
@@ -364,6 +387,7 @@ def _install_hardware_stubs():
 
         def capture_file(self, path):
             _write_sim_photo(path)
+            return self.capture_metadata()
 
     picamera2 = types.ModuleType('picamera2')
     picamera2.Picamera2 = _Picamera2
@@ -376,12 +400,13 @@ def _write_sim_photo(path):
     Scrive un JPG finto (fondo verde con la data) al posto dello scatto reale.
 
     Serve solo alla simulazione: senza un file vero la tab Camera non avrebbe
-    nulla da mostrare. Se Pillow manca, non scrive nulla e la tab mostrera' il
-    suo messaggio di fallback.
+    nulla da mostrare. Se Pillow manca, scrive un file vuoto (il manager deve
+    poterlo copiare) e la tab mostrera' il suo messaggio di fallback.
     """
     try:
         from PIL import Image, ImageDraw
     except ImportError:
+        open(path, 'wb').close()
         return
 
     os.makedirs(os.path.dirname(path), exist_ok=True)

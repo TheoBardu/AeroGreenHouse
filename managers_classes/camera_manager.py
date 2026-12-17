@@ -1,5 +1,6 @@
 import glob
 import os
+import shutil
 import threading
 from datetime import datetime
 
@@ -14,6 +15,13 @@ LAST_IMAGE_NAME = "image.jpg"
 # Default usati se config.yaml non ha la sezione 'camera'
 DEFAULT_SAVING_DIR = "/home/fishnplants/Desktop/data/IMG/"
 DEFAULT_SEPARATION_HOURS = 2
+DEFAULT_ANALOGUE_GAIN = 1.0
+
+# Esposizione manuale: i primi frame dopo start() possono avere ancora la
+# vecchia esposizione. Se ne scartano al massimo EXPOSURE_MAX_FRAMES, finche'
+# quella reale non e' entro EXPOSURE_TOLERANCE dal valore richiesto.
+EXPOSURE_TOLERANCE = 0.05
+EXPOSURE_MAX_FRAMES = 5
 
 
 # =====================================================================
@@ -102,6 +110,65 @@ class CameraManager():
         return self.configs.get('camera', {}).get('separation_hours',
                                                   DEFAULT_SEPARATION_HOURS)
 
+    def exposure_time_us(self):
+        '''
+        Tempo di esposizione in microsecondi (sezione camera del config).
+
+        :return: None se assente, None o 0: esposizione automatica.
+        '''
+        exp = self.configs.get('camera', {}).get('exposure_time_us')
+        if exp is None or exp <= 0:
+            return None
+        return int(exp)
+
+    def analogue_gain(self):
+        '''Guadagno analogico, usato solo con l'esposizione manuale.'''
+        return float(self.configs.get('camera', {}).get('analogue_gain',
+                                                        DEFAULT_ANALOGUE_GAIN))
+
+    ###########################################
+    # Esposizione
+    ###########################################
+    def _exposure_controls(self, cam):
+        '''
+        Controls di Picamera2 per l'esposizione manuale.
+
+        Va chiamata DOPO una prima cam.configure(): appena aperta la camera i
+        limiti in camera_controls possono essere provvisori, e taglierebbero le
+        pose lunghe.
+
+        :param cam: Picamera2 gia' configurata
+        :return: dict dei controls, vuoto se l'esposizione e' automatica
+        '''
+        richiesta = self.exposure_time_us()
+        if richiesta is None:
+            return {}
+
+        exp_min, exp_max = cam.camera_controls["ExposureTime"][:2]
+        exp = max(exp_min, min(exp_max, richiesta))
+        if exp != richiesta:
+            self.logger.warning(f"CAMERA: esposizione richiesta {richiesta} us fuori dai "
+                                f"limiti del sensore ({exp_min}-{exp_max} us), uso {exp} us")
+
+        return {"AeEnable": False,
+                "ExposureTime": exp,
+                "AnalogueGain": self.analogue_gain(),
+                "FrameDurationLimits": (exp, exp)}
+
+    def _wait_exposure(self, cam, exp):
+        '''
+        Scarta i frame iniziali finche' l'esposizione reale non e' quella voluta.
+
+        :param cam: Picamera2 avviata
+        :param exp: esposizione attesa in microsecondi
+        '''
+        for _ in range(EXPOSURE_MAX_FRAMES):
+            reale = cam.capture_metadata().get("ExposureTime", 0)
+            if abs(reale - exp) <= exp * EXPOSURE_TOLERANCE:
+                return
+        self.logger.warning(f"CAMERA: esposizione di {exp} us non raggiunta dopo "
+                            f"{EXPOSURE_MAX_FRAMES} frame (reale: {reale} us)")
+
     ###########################################
     # Scatto singolo
     ###########################################
@@ -109,6 +176,10 @@ class CameraManager():
         '''
         Scatta una foto e la salva due volte: con il timestamp nel nome (storico)
         e come image.jpg (ultima foto, quella che uploader.py si aspetta).
+        Lo scatto e' uno solo: image.jpg e' una copia del file.
+
+        Con exposure_time_us nel config l'esposizione e' manuale, altrimenti
+        automatica.
 
         :return: dict con path e timestamp dello scatto
         '''
@@ -121,23 +192,31 @@ class CameraManager():
         with self._lock:
             cam = Picamera2()
             try:
-                cam_config = cam.create_still_configuration(
-                    main={"size": cam.sensor_resolution}
-                )
-                cam.configure(cam_config)
+                main = {"size": cam.sensor_resolution}
+                cam.configure(cam.create_still_configuration(main=main))
+                controls = self._exposure_controls(cam)
+                if controls:
+                    cam.configure(cam.create_still_configuration(main=main,
+                                                                 controls=controls))
                 cam.start()
+
+                if controls:
+                    self._wait_exposure(cam, controls["ExposureTime"])
+                else:
+                    sleep(1)  # tempo all'esposizione automatica di assestarsi
 
                 now = datetime.now()
                 path = os.path.join(save_dir, now.strftime("%Y-%m-%d_%H-%M-%S") + ".jpg")
-                cam.capture_file(path)
-                sleep(1)
-                cam.capture_file(os.path.join(save_dir, LAST_IMAGE_NAME))
+                metadata = cam.capture_file(path)
             finally:
                 cam.stop()
                 cam.close()
 
+            shutil.copyfile(path, os.path.join(save_dir, LAST_IMAGE_NAME))
+
         self.last_photo = {'path': path, 'timestamp': now.strftime("%Y/%m/%d %H:%M:%S")}
-        self.logger.info(f"CAMERA: foto salvata in {path}")
+        self.logger.info(f"CAMERA: foto salvata in {path} "
+                         f"(esposizione reale: {metadata.get('ExposureTime')} us)")
         return self.last_photo
 
     ###########################################
@@ -209,7 +288,8 @@ class CameraManager():
 
     def start_preview(self):
         '''
-        Apre l'anteprima dal vivo (finestra QTGL).
+        Apre l'anteprima dal vivo (finestra QTGL), con la stessa esposizione
+        delle foto. Con pose lunghe l'immagine si aggiorna lentamente.
 
         :return: False se l'anteprima e' gia' aperta o se l'acquisizione
                  periodica e' attiva (Picamera2 non e' condivisibile),
@@ -223,6 +303,10 @@ class CameraManager():
         with self._lock:
             cam = Picamera2()
             try:
+                if self.exposure_time_us() is not None:
+                    cam.configure(cam.create_preview_configuration())
+                    cam.configure(cam.create_preview_configuration(
+                        controls=self._exposure_controls(cam)))
                 cam.start_preview(Preview.QTGL)
                 cam.start()
             except Exception:
