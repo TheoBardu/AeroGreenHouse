@@ -515,6 +515,7 @@ Photos of the plants, so you can see over weeks what you do not notice day by da
 |---|---|
 | **▶️ Start acquisition** | begins taking photos by itself, every N hours (N is set in Configuration) |
 | **⏹️ Stop acquisition** | stops |
+| **📸 Take photo** (Scatta foto) | takes a photo **right away**, with the exposure set in Configuration. If the live view is on, switch it off first |
 | **📷 Start camera** | shows the **live view**, so you can frame the shot. The same button switches it off |
 
 Below you see the **last photo taken**, with date and time.

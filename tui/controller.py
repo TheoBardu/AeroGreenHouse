@@ -75,6 +75,8 @@ CONFIG_LABELS = {
     'plant_growth.reference_height_cm': 'Altezza riferimento (cm)',
     'plant_growth.read_interval_days': 'Intervallo misura (giorni)',
     'camera.separation_hours': 'Separazione scatti (ore)',
+    'camera.exposure_time_us': 'Esposizione (µs, 0 = automatica)',
+    'camera.analogue_gain': 'Guadagno analogico',
     'config_reload_interval': 'Config reload interval (s)',
 }
 

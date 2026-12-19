@@ -520,6 +520,7 @@ nota.
 |---|---|
 | **▶️ Attiva acquisizione** | comincia a scattare foto da solo, ogni N ore (N si imposta in Configurazione) |
 | **⏹️ Disattiva acquisizione** | smette |
+| **📸 Scatta foto** | scatta **subito** una foto, con l'esposizione impostata in Configurazione. Se l'immagine dal vivo è accesa, va prima spenta |
 | **📷 Attiva camera** | mostra l'**immagine dal vivo**, per inquadrare bene. Lo stesso pulsante la spegne |
 
 Sotto vedi l'**ultima foto scattata**, con data e ora.

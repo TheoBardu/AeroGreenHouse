@@ -6,6 +6,7 @@ import math
 import yaml
 import os
 import sys
+import threading
 from datetime import datetime
 import logging
 from queue import Queue
@@ -4133,6 +4134,9 @@ class AeroGreenHouseGUI:
                    command=self.start_camera_acquisition).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="⏹️ Disattiva acquisizione", style='Stop.TButton',
                    command=self.stop_camera_acquisition).pack(side=tk.LEFT, padx=5)
+        self.camera_shot_btn = ttk.Button(btn_frame, text="📸 Scatta foto",
+                                          command=self.take_camera_photo)
+        self.camera_shot_btn.pack(side=tk.LEFT, padx=5)
         self.camera_preview_btn = ttk.Button(btn_frame, text="📷 Attiva camera",
                                              command=self.toggle_camera_preview)
         self.camera_preview_btn.pack(side=tk.LEFT, padx=5)
@@ -4205,6 +4209,52 @@ class AeroGreenHouseGUI:
             messagebox.showwarning("Avviso", "Nessuna acquisizione in corso")
             return
         messagebox.showinfo("Successo", "Acquisizione foto arrestata!")
+
+    def take_camera_photo(self):
+        """
+        Scatta una foto subito, con l'esposizione della configurazione.
+
+        Il file (storico con data e ora + copia image.jpg) lo scrive
+        CameraManager.take_picture(). Lo scatto dura secondi, di piu' con le
+        pose lunghe: va in un thread per non bloccare la finestra. Con
+        l'acquisizione periodica attiva e' permesso: il lock del manager mette
+        in fila i due scatti.
+        """
+        if self.ah.camera.is_previewing():
+            messagebox.showwarning(
+                "Camera occupata",
+                "L'anteprima della camera è attiva: disattivarla prima di "
+                "scattare una foto.")
+            return
+
+        self.camera_shot_btn.config(text="📸 Scatto in corso…", state=tk.DISABLED)
+        self.camera_preview_btn.config(state=tk.DISABLED)
+
+        errors = []
+
+        def shoot():
+            try:
+                self.ah.camera.take_picture()
+            except Exception as e:
+                errors.append(e)
+
+        thread = threading.Thread(target=shoot, daemon=True)
+        thread.start()
+        self._poll_camera_photo(thread, errors)
+
+    def _poll_camera_photo(self, thread, errors):
+        """Attende la fine dello scatto dal thread di Tk, l'unico che puo' toccare i widget."""
+        if thread.is_alive():
+            self.root.after(200, self._poll_camera_photo, thread, errors)
+            return
+
+        self.camera_shot_btn.config(text="📸 Scatta foto", state=tk.NORMAL)
+        self.camera_preview_btn.config(state=tk.NORMAL)
+        if errors:
+            self.ah.logger.error(f"Errore scatto CAMERA: {str(errors[0])}")
+            messagebox.showerror("Errore", f"Errore nello scatto della foto: {str(errors[0])}")
+            return
+        self._refresh_camera_view()
 
     def toggle_camera_preview(self):
         """

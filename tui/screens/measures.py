@@ -8,6 +8,7 @@ della riga selezionata:
     spazio  attiva/disattiva la lettura periodica del gruppo
     r       lettura immediata
     c       calibrazione (solo Spettro e Crescita)
+    f       scatta una foto, da qualsiasi riga (solo Camera)
 """
 
 from rich.text import Text
@@ -249,14 +250,25 @@ class CameraView(GroupView):
     SUBTITLE = "Acquisizione periodica delle foto e anteprima dal vivo (l'anteprima richiede un display)"
     NO_READ = ('PREVIEW',)
 
+    BINDINGS = [Binding('f', 'take_photo', 'Scatta foto')]
+
     def groups(self):
         cam = self.ctrl.ah.camera
         r = cam.last_photo or {}
+        exp_us = cam.exposure_time_us()
         acq = [
             ('Ultima foto', r.get('path', ND), when(r.get('timestamp')) if r else ''),
             ('Separazione scatti', fmt(cam.separation_hours(), 'g', 'ore'), ''),
-            ('Cartella', str(cam.saving_dir()), 'r: scatta una foto ora'),
+            ('Esposizione', fmt(exp_us / 1_000_000, 'g', 's') if exp_us else 'automatica',
+             'Configurazione › camera'),
         ]
+        if exp_us:      # con l'esposizione automatica il guadagno e' ignorato
+            acq.append(('Guadagno analogico', fmt(cam.analogue_gain(), 'g'),
+                        'Configurazione › camera'))
+        acq.append(('Cartella', str(cam.saving_dir()), 'f: scatta una foto ora'))
         prev = [('Finestra', 'aperta' if cam.is_previewing() else 'chiusa',
                  'non condivisibile con l\'acquisizione')]
         return [('CAMERA', 'ACQUISIZIONE FOTO', acq), ('PREVIEW', 'ANTEPRIMA DAL VIVO', prev)]
+
+    def action_take_photo(self):
+        self.app.run_bg(lambda: self.ctrl.read_now('CAMERA'), 'Scatto in corso…')

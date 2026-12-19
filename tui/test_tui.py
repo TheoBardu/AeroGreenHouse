@@ -18,6 +18,7 @@ config.yaml reale non viene mai toccato.
 """
 
 import asyncio
+import filecmp
 import os
 import sys
 
@@ -113,6 +114,32 @@ async def smoke(ctrl):
         await pilot.press('2')
         await pilot.pause()
         app._tick()
+
+        # 6b) Camera: 'f' scatta da qualsiasi riga (storico + image.jpg); con
+        #     l'anteprima aperta la camera e' occupata e non si scatta
+        cam = ctrl.ah.camera
+        await pilot.press('colon')
+        await pilot.pause()
+        for c in 'camera':
+            await pilot.press(c)
+        await pilot.press('enter')
+        await pilot.pause()
+        cam.last_photo = None
+        await pilot.press('f')
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        check(cam.last_photo is not None, 'f nella scheda Camera non ha scattato')
+        if cam.last_photo:
+            check(filecmp.cmp(cam.last_photo['path'],
+                              os.path.join(cam.saving_dir(), 'image.jpg'), shallow=False),
+                  "image.jpg non e' la copia dell'ultimo scatto")
+        cam.last_photo = None
+        cam.start_preview()
+        await pilot.press('f')
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        check(cam.last_photo is None, "f ha scattato con l'anteprima attiva")
+        cam.stop_preview()
 
         # 7) Exit (d): fuori da tmux non e' disponibile, la TUI resta aperta
         await pilot.press('d')

@@ -106,7 +106,7 @@ Stesse schede della GUI, nello stesso ordine.
 | 8 | H2O | serbatoio, pH, EC, con i valori fuori intervallo in rosso |
 | 9 | Spettro | indice MCARI2 e storico, taratura (`c`) |
 | 0 | Crescita | altezza pianta e storico, calibrazione (`c`) |
-| | Camera | acquisizione periodica, scatto immediato (`r`), anteprima (serve un display) |
+| | Camera | acquisizione periodica, scatto immediato (`f`, da qualsiasi riga) con l'esposizione della configurazione, anteprima (serve un display) |
 | | Log | log del sistema ed errori di lettura delle sonde |
 
 Nelle schede dei sensori la tabella è divisa in gruppi (es. SERBATOIO, pH, EC): `spazio` e

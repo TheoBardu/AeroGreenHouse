@@ -416,6 +416,13 @@ errore che si manifesta solo al secondo avvio — cioè nel momento peggiore.
 
 Tutti i parametri operativi stanno in un unico file, letto all'avvio.
 
+`config.yaml` è **locale** della macchina e non è versionato (`.gitignore`): su git c'è solo
+il modello `config_example.yaml`. Su una nuova installazione va creato a partire da quello:
+
+```bash
+cp config_example.yaml config.yaml
+```
+
 ```yaml
 T_var:                  # temperatura/umidità ottimali di riferimento
   Topt: 18.0
@@ -2252,12 +2259,18 @@ prima.
 
 ### 14.4 La tab Camera
 
-Tre bottoni ("Attiva acquisizione", "Disattiva acquisizione", "Attiva/Disattiva camera",
-quest'ultimo con il testo che segue lo stato) e, in basso, l'**ultima foto acquisita** con
+Quattro bottoni ("Attiva acquisizione", "Disattiva acquisizione", "Scatta foto",
+"Attiva/Disattiva camera", quest'ultimo con il testo che segue lo stato) e, in basso, l'**ultima foto acquisita** con
 data e ora. La foto viene riletta da disco all'avvio da `load_last_photo()`, che prende il
 file più recente ignorando `image.jpg` e ricava la data dal **nome** e non dal mtime (che
 una copia del file falserebbe): senza, con `separation_hours: 2` la scheda resterebbe vuota
 per due ore dopo ogni avvio.
+
+"Scatta foto" chiama `take_picture()`: stessi due file (storico e `image.jpg`) e stessa
+esposizione degli scatti periodici. Gira in un thread, con `_poll_camera_photo()` che ne
+attende la fine dal thread di Tk, perché una posa lunga bloccherebbe la finestra. È rifiutato
+con l'anteprima aperta, permesso durante l'acquisizione periodica (il lock mette in fila gli
+scatti). Nella TUI l'equivalente è il tasto `f` della scheda Camera.
 
 Il rendering passa da `_show_image()`, che usa **Pillow**: `tk.PhotoImage` legge solo PNG e
 GIF, mentre le foto sono JPG. Se Pillow manca, la scheda mostra un messaggio invece di

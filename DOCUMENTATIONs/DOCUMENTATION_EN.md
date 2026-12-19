@@ -419,6 +419,13 @@ that only shows up on the second start — that is, at the worst possible moment
 
 All operational parameters live in a single file, read at startup.
 
+`config.yaml` is **local** to the machine and is not versioned (`.gitignore`): git only holds
+the `config_example.yaml` template. On a new installation, create it from there:
+
+```bash
+cp config_example.yaml config.yaml
+```
+
 ```yaml
 T_var:                  # optimal reference temperature/humidity
   Topt: 18.0
@@ -2225,12 +2232,18 @@ pop-up explaining which process must be stopped first.
 
 ### 14.4 The Camera screen
 
-Three buttons ("Attiva acquisizione", "Disattiva acquisizione", "Attiva/Disattiva camera", the
-last one with text following the state) and, at the bottom, the **last photo acquired** with
+Four buttons ("Attiva acquisizione", "Disattiva acquisizione", "Scatta foto",
+"Attiva/Disattiva camera", the last one with text following the state) and, at the bottom, the **last photo acquired** with
 date and time. The photo is re-read from disk at startup by `load_last_photo()`, which takes
 the most recent file ignoring `image.jpg` and derives the date from the **name** and not from
 the mtime (which copying the file would falsify): without it, with `separation_hours: 2` the
 screen would stay empty for two hours after every start.
+
+"Scatta foto" (take photo) calls `take_picture()`: same two files (historical and `image.jpg`)
+and same exposure as the periodic shots. It runs in a thread, with `_poll_camera_photo()`
+waiting for it from the Tk thread, because a long exposure would freeze the window. It is
+refused while the preview is open and allowed during periodic acquisition (the lock queues the
+shots). In the TUI the equivalent is the `f` key on the Camera screen.
 
 Rendering goes through `_show_image()`, which uses **Pillow**: `tk.PhotoImage` only reads PNG
 and GIF, while the photos are JPG. If Pillow is missing, the screen shows a message instead of
