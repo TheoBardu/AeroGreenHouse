@@ -32,8 +32,8 @@ spectro:
   history_len: 10
 plant_growth:
   read_interval_days: 1
-  n_samples: 3
-  reference_height_cm: 70.0
+  n_samples: 5
+  reference_height_cm: 38.0
   decimals: 1
   save: true
   saving_dir: /home/fishnplants/Desktop/data/GROWTH/
@@ -41,7 +41,7 @@ plant_growth:
 camera:
   separation_hours: 2
   saving_dir: /home/fishnplants/Desktop/data/IMG/
-  exposure_time_us: 500000
+  exposure_time_us: 10000
   analogue_gain: 1.0
 Daily_Data:
   th_data_dir: /home/fishnplants/Desktop/data/TH/
@@ -85,8 +85,8 @@ arduino:
         trig: 4
         echo: 5
 water:
-  ph_read_interval: 1800
-  ec_read_interval: 1800
+  ph_read_interval: 21600
+  ec_read_interval: 21600
   ph_min: 5.5
   ph_max: 6.5
   ec_min: 800
@@ -96,11 +96,11 @@ water:
   saving_dir: /home/fishnplants/Desktop/data/WATER/
   history_len: 30
 tank:
-  tank_height_cm: 30.0
-  sensor_offset_cm: 2.0
-  tank_area_cm2: 900.0
-  water_low_threshold_l: 3.0
-  read_interval: 900
+  tank_height_cm: 34.0
+  sensor_offset_cm: 1.25
+  tank_area_cm2: 1430.0
+  water_low_threshold_l: 12.0
+  read_interval: 21600
   n_samples: 5
   saving_dir: /home/fishnplants/Desktop/data/TANK/
 error_log:
@@ -111,12 +111,12 @@ error_log:
 # restano SEMPRE nella loro unita' (s, min, h o giorni, secondo il parametro).
 time_units:
   dht22.read_interval: s
-  ir_control.time_max_on: min
-  ir_control.control_time: min
+  ir_control.time_max_on: s
+  ir_control.control_time: s
   water.ph_read_interval: s
   water.ec_read_interval: s
   tank.read_interval: s
   spectro.read_interval: s
-  plant_growth.read_interval_days: d
-  camera.separation_hours: h
+  plant_growth.read_interval_days: s
+  camera.separation_hours: s
   config_reload_interval: s
