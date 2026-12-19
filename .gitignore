@@ -37,3 +37,4 @@ _gui_test_data/
 
 # Processi personalizzati salvati dalla GUI (dati locali della macchina)
 custom_processes.yaml
+config.yaml
