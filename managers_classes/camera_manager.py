@@ -262,8 +262,6 @@ class CameraManager():
         acquisizione" resterebbe senza effetto fino allo scatto successivo (con
         separation_hours=2, fino a due ore).
         '''
-        interval = self.separation_hours() * 3600
-
         self.logger.info(f"Inizio acquisizione CAMERA. Uno scatto ogni "
                          f"{self.separation_hours()} ore")
 
@@ -275,7 +273,8 @@ class CameraManager():
             except Exception as e:
                 self.logger.error(f"Errore scatto CAMERA: {str(e)}")
 
-            self._stop_event.wait(interval)
+            # Riletto a ogni ciclo: un nuovo intervallo vale senza riavviare
+            self._stop_event.wait(self.separation_hours() * 3600)
 
         self.logger.info("Acquisizione CAMERA interrotta")
 

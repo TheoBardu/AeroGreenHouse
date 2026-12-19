@@ -78,8 +78,7 @@ class AmbienteView(GroupView):
             ('Temperatura', fmt(r.get('temperature'), '.1f', '°C'), data),
             ("Umidita'", fmt(r.get('humidity'), '.1f', '%'), data),
             ('VPD', fmt(r.get('vpd'), '.4f', 'kPa'), data),
-            ('Intervallo lettura', fmt(self.ctrl.configs.get('dht22', {}).get('read_interval'),
-                                       '', 's'), 'Configurazione › dht22'),
+            ('Intervallo lettura', self.ctrl.time_text('dht22.read_interval'), 'Configurazione › dht22'),
         ]
         d = ah.daily_th
         s = d.last_stats or {}
@@ -112,8 +111,8 @@ class ClimaView(GroupView):
             ('H attuale', fmt(ah.ambient.last_H, '.1f', '%'), ''),
             ('Soglia accensione T', fmt(ir.get('T_max'), '', '°C'), 'Configurazione › ir_control'),
             ('Soglia accensione H', fmt(ir.get('H_max'), '', '%'), ''),
-            ('Separazione controllo', fmt(ir.get('control_time'), '', 'min'), ''),
-            ('Tempo max accensione', fmt(ir.get('time_max_on'), '', 'min'), ''),
+            ('Separazione controllo', self.ctrl.time_text('ir_control.control_time'), ''),
+            ('Tempo max accensione', self.ctrl.time_text('ir_control.time_max_on'), ''),
         ]
         return [('CLIMA', 'CONTROLLO CLIMATIZZATORE', items)]
 
@@ -139,7 +138,7 @@ class H2OView(GroupView):
             ('Volume', vol_txt, f"soglia minima {fmt(soglia, '', 'L')}"),
             ('Riempimento', fmt(r.get('fill_percent'), '', '%'), data),
             ('Livello acqua', fmt(r.get('water_level_cm'), '', 'cm'), ''),
-            ('Intervallo lettura', fmt(t.get('read_interval'), '', 's'), ''),
+            ('Intervallo lettura', self.ctrl.time_text('tank.read_interval'), ''),
         ]
 
         ph = ah.water.last_ph or {}
@@ -147,7 +146,7 @@ class H2OView(GroupView):
             ('pH', ranged(fmt(ph.get('ph'), '.2f'), ph.get('ph'), w.get('ph_min'), w.get('ph_max'))
              if ph else ND, when(ph.get('timestamp')) if ph else ''),
             ('Intervallo ottimale', f"{w.get('ph_min', ND)} - {w.get('ph_max', ND)}", ''),
-            ('Intervallo lettura', fmt(w.get('ph_read_interval'), '', 's'), ''),
+            ('Intervallo lettura', self.ctrl.time_text('water.ph_read_interval'), ''),
         ]
 
         ec = ah.water.last_ec or {}
@@ -158,7 +157,7 @@ class H2OView(GroupView):
             ('TDS', fmt(ec.get('tds_ppm'), '.1f', 'ppm'), ''),
             ("Salinita'", fmt(ec.get('salinity_psu'), '.2f', 'PSU'), ''),
             ('Intervallo ottimale', f"{w.get('ec_min', ND)} - {w.get('ec_max', ND)} µS/cm", ''),
-            ('Intervallo lettura', fmt(w.get('ec_read_interval'), '', 's'), ''),
+            ('Intervallo lettura', self.ctrl.time_text('water.ec_read_interval'), ''),
         ]
         return [('TANK', 'SERBATOIO', tank), ('PH', 'pH', ph_items), ('EC', 'CONDUCIBILITA\' (EC)', ec_items)]
 
@@ -221,7 +220,7 @@ class CrescitaView(SpettroView):
              when(ultimo.get('timestamp')) if ultimo else ''),
             ('Altezza di riferimento', fmt(cfg.get('reference_height_cm'), '', 'cm'),
              'c: calibra a camera vuota'),
-            ('Intervallo misura', fmt(cfg.get('read_interval_days'), 'g', 'giorni'), ''),
+            ('Intervallo misura', self.ctrl.time_text('plant_growth.read_interval_days'), ''),
         ]
         storico = [(when(h.get('timestamp')), fmt(h.get('h_plant_cm'), '', 'cm'), '')
                    for h in reversed(hist[-15:])]
@@ -258,7 +257,7 @@ class CameraView(GroupView):
         exp_us = cam.exposure_time_us()
         acq = [
             ('Ultima foto', r.get('path', ND), when(r.get('timestamp')) if r else ''),
-            ('Separazione scatti', fmt(cam.separation_hours(), 'g', 'ore'), ''),
+            ('Separazione scatti', self.ctrl.time_text('camera.separation_hours'), ''),
             ('Esposizione', fmt(exp_us / 1_000_000, 'g', 's') if exp_us else 'automatica',
              'Configurazione › camera'),
         ]

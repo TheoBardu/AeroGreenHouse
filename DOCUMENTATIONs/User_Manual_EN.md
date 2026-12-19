@@ -205,16 +205,25 @@ press Save**.
 The page is divided into panels, one per topic. Each contains fields to fill in; scroll down
 to see them all.
 
+### Choosing the unit for times
+
+Next to every interval there is a list: **seconds (s)**, **minutes (min)**, **hours (h)**,
+**days (d)**. The number is read in the chosen unit: `30` with `minutes (min)` means every
+half hour.
+
+> ⚠️ **Changing the unit does not convert the number.** If it says `1800` in seconds and you
+> pick minutes, it becomes 1800 minutes: correct the number too before saving.
+
 ### What you set, panel by panel
 
 | Panel | The settings you will use most |
 |---|---|
-| **Air (T/H)** | how many seconds between temperature and humidity readings |
+| **Air (T/H)** | how often to measure temperature and humidity |
 | **Water — pH and conductivity** | how often to measure pH and conductivity (separately), and **which values count as good**: minimum and maximum pH, minimum and maximum conductivity |
 | **Tank** | the size of the tank, how many litres of reserve should raise an alarm, how often to check the level |
-| **Growth** | how many days between height measurements, how many readings to take each time |
+| **Growth** | how often to measure the height, how many readings to take each time |
 | **Spectrometer** | how often to measure the health index |
-| **Camera** | how many hours between photos |
+| **Camera** | how often to take a photo |
 | **Climate** | the temperature and humidity above which the air conditioner switches on |
 | **Arduino boards** | where the probes are plugged in (see below) |
 

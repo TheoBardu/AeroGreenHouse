@@ -560,6 +560,9 @@ La modifica è fatta **in place** sul dizionario che i manager tengono per rifer
 quindi raggiunge anche i manager già istanziati senza riavviare il programma. Resta però
 in memoria finché non si esegue `write`.
 
+I tempi si scrivono nell'unità propria del parametro (es. `water.ph_read_interval` in secondi),
+qualunque sia l'unità scelta nella schermata Configurazione di GUI e TUI (`time_units`).
+
 ### 10.4 `-save write`
 
 Scrive la configurazione corrente su `config.yaml`, con gli stessi parametri di `yaml.dump`

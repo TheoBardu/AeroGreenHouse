@@ -3,6 +3,11 @@ import logging
 from time import time
 
 
+# Comandi che accendono il condizionatore (nomi in ac_remote.json)
+CMD_COOL = 'T_low_21'
+CMD_DRY = 'dry'
+
+
 class IRController:
     """
     Class for managing infrared signals for air conditioning control.
@@ -23,21 +28,25 @@ class IRController:
         # Parametri IR da config
         self.tx_gpio = config['ir_control']['tx_pin']
         self.file_ac_name = config['ir_control']['file_ac_name']
-        self.time_max_on = float(config['ir_control'].get('time_max_on', 30.0))  # minuti
 
         # Parametri clima da T_var
         self.Topt = float(config['ir_control']['T_max'])
         self.Hopt = float(config['ir_control']['H_max'])
 
         # Stato interno del controller
-        self.last_command_sent = None   # 'Tlow', 'Hlow', 'off' o None
-        self.command_sent_time = None   # timestamp (seconds) di quando è stato inviato Tlow o Hlow
+        self.last_command_sent = None   # CMD_COOL, CMD_DRY, 'off' o None
+        self.command_sent_time = None   # timestamp (seconds) di quando è stato inviato CMD_COOL o CMD_DRY
 
         self.logger.info(
             f"IR_CONTROLLER: Inizializzato. TX_GPIO={self.tx_gpio}, "
             f"file={self.file_ac_name}, time_max_on={self.time_max_on} min, "
             f"Topt={self.Topt}°C, Hopt={self.Hopt}%"
         )
+
+    @property
+    def time_max_on(self):
+        """Minuti massimi di accensione, riletti dal config: valgono senza riavviare."""
+        return float(self.config['ir_control'].get('time_max_on', 30.0))
 
     # ------------------------------------------------------------------
     # Invio comandi
@@ -47,7 +56,7 @@ class IRController:
         """
         Send an IR command via piir.
 
-        :param command: command name (e.g., 'Tlow', 'Hlow', 'off')
+        :param command: command name (e.g., 'T_low_21', 'dry', 'off')
         :return: process exit code
         """
         cmd = f"piir play --gpio {self.tx_gpio} -f {self.file_ac_name} {command}"
@@ -80,7 +89,7 @@ class IRController:
         now = time() #take the time now
 
         # ---- Controllo time_max_on ----
-        if self.last_command_sent in ('Tlow', 'Hlow') and self.command_sent_time is not None:
+        if self.last_command_sent in (CMD_COOL, CMD_DRY) and self.command_sent_time is not None:
             elapsed_minutes = (now - self.command_sent_time) / 60.0
             if elapsed_minutes >= self.time_max_on:
                 self.logger.info(
@@ -94,12 +103,12 @@ class IRController:
 
         # ---- Controllo TEMPERATURA (priorità) ----
         if current_temp > self.Topt:
-            if self.last_command_sent != 'T_low_21':
+            if self.last_command_sent != CMD_COOL:
                 self.logger.info(
                     f"IR_CONTROLLER: T={current_temp:.1f}°C > Topt={self.Topt}°C → Send 'Tlow'."
                 )
-                self.send_command('T_low_21')
-                self.last_command_sent = 'T_low_21'
+                self.send_command(CMD_COOL)
+                self.last_command_sent = CMD_COOL
                 self.command_sent_time = now
             else:
                 self.logger.debug(
@@ -110,7 +119,7 @@ class IRController:
             return
 
         # Temperatura OK → se era in Tlow, spegni
-        if self.last_command_sent == 'T_low_21':
+        if self.last_command_sent == CMD_COOL:
             self.logger.info(
                 f"IR_CONTROLLER: T={current_temp:.1f}°C ≤ Topt={self.Topt}°C. "
                 f"Condizionamento temperatura completato → Invio 'off'."
@@ -121,12 +130,12 @@ class IRController:
 
         # ---- Controllo UMIDITÀ (solo se temperatura OK e AC non in modalità Tlow) ----
         if current_humidity > self.Hopt:
-            if self.last_command_sent != 'dry':
+            if self.last_command_sent != CMD_DRY:
                 self.logger.info(
                     f"IR_CONTROLLER: H={current_humidity:.1f}% > Hopt={self.Hopt}% → Invio 'Hlow'."
                 )
-                self.send_command('dry')
-                self.last_command_sent = 'dry'
+                self.send_command(CMD_DRY)
+                self.last_command_sent = CMD_DRY
                 self.command_sent_time = now
             else:
                 self.logger.debug(
@@ -135,7 +144,7 @@ class IRController:
                 )
         else:
             # Umidità OK → se era in Hlow, spegni
-            if self.last_command_sent == 'dry':
+            if self.last_command_sent == CMD_DRY:
                 self.logger.info(
                     f"IR_CONTROLLER: H={current_humidity:.1f}% ≤ Hopt={self.Hopt}%. "
                     f"Condizionamento umidità completato → Invio 'off'."

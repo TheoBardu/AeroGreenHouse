@@ -527,6 +527,14 @@ error_log:              # §11
   history_len: 200      # errori tenuti in memoria per la GUI
 ```
 
+**Unità di misura dei tempi.** Nella schermata Configurazione (GUI e TUI) ogni intervallo ha
+un elenco con `seconds (s)`, `minutes (min)`, `hours (h)`, `days (d)`. Nel file il valore
+resta **sempre** nell'unità propria del parametro, quella che i manager si aspettano; la
+sezione `time_units` ricorda solo l'unità scelta (es. `water.ph_read_interval: min`), e se
+manca vale quella del parametro. La conversione è in `managers_classes/time_units.py`.
+Cambiare unità non modifica il numero scritto: 1800 s diventa 1800 min. Chi modifica il file
+a mano o usa `-save set` scrive quindi nell'unità del parametro.
+
 **Attenzione alle unità di misura**, non uniformi e fonte di confusione:
 `interval` (job) è in **minuti**, `on_time` in **secondi**, `dht22.read_interval`,
 `water.*_read_interval`, `tank.read_interval` e `spectro.read_interval` in **secondi**,
@@ -1396,13 +1404,15 @@ Stato interno: `last_command_sent` (`'T_low_21'`, `'dry'`, `'off'` o `None`) e
 **1. Timeout di sicurezza** — precede ogni altra valutazione:
 
 ```python
-if self.last_command_sent in ('Tlow', 'Hlow') and self.command_sent_time is not None:
+if self.last_command_sent in ('T_low_21', 'dry') and self.command_sent_time is not None:
     elapsed_minutes = (now - self.command_sent_time) / 60.0
     if elapsed_minutes >= self.time_max_on:
         self.send_command('off'); ...; return
 ```
 
-Impedisce che il condizionatore resti acceso oltre `time_max_on` (10 min) di continuo.
+Impedisce che il condizionatore resti acceso oltre `time_max_on` (10 min) di continuo. La
+verifica avviene a ogni ciclo (`control_time`): se T o H sono ancora sopra soglia, il
+condizionatore si riaccende al ciclo successivo.
 
 **2. Temperatura (priorità assoluta)**
 
@@ -2642,18 +2652,11 @@ delay = BASE_DELAY ** (attempt - 1)   # 1**0=1, 1**1=1, 1**2=1
 Con `BASE_DELAY = 1` la potenza vale sempre 1: i retry avvengono a distanza fissa di 1 s,
 non 1s/2s/4s come dichiara il docstring. La forma corretta sarebbe `BASE_DELAY * (2 ** (attempt - 1))`.
 
-### 20.5 `evaluate_and_send()` — nomi dei comandi disallineati
+### 20.5 `evaluate_and_send()` — nomi dei comandi disallineati (risolto)
 
-`ir_controller/ir_controller.py:83`
-
-```python
-if self.last_command_sent in ('Tlow', 'Hlow') and ...:   # controllo del timeout
-```
-
-Ma i comandi effettivamente inviati e memorizzati sono `'T_low_21'` e `'dry'`, mai `'Tlow'`
-o `'Hlow'`. La condizione non è quindi mai vera e il **controllo di `time_max_on` non
-interviene**: il condizionatore non viene mai spento dal timeout di sicurezza, ma solo dal
-rientro di T o H sotto soglia. La lista sembra dover essere `('T_low_21', 'dry')`.
+Il controllo di `time_max_on` cercava `'Tlow'` e `'Hlow'`, mentre i comandi inviati sono
+`'T_low_21'` e `'dry'`: il timeout non interveniva mai. Ora i nomi sono le costanti
+`CMD_COOL` e `CMD_DRY` di `ir_controller.py`, usate sia per l'invio sia per i controlli.
 
 ### 20.6 La configurazione è caricata due volte, in due dizionari distinti
 
@@ -2668,9 +2671,11 @@ Lo stesso `config.yaml` viene letto **due volte**, in due oggetti separati. `aer
 il **suo** (B) a tutti i manager per riferimento, quindi tutti i manager sono coerenti tra loro;
 ma la GUI usa A, e i due non comunicano. Conseguenze concrete:
 
-- **Le modifiche salvate dalla tab Configurazione non raggiungono i manager** finché il
-  processo non viene riavviato: la GUI scrive il file e aggiorna A, i manager continuano a
-  leggere B.
+- **Le modifiche salvate dalla tab Configurazione raggiungono i manager solo se copiate in B**:
+  `save_config_changes()` lo fa per `arduino`, `water`, `tank`, `plant_growth`, `camera` e per
+  **tutti i tempi** (`time_units.TIME_PARAMS`), che i loop rileggono a ogni ciclo: valgono dal
+  ciclo successivo, senza riavviare. Gli altri parametri di `dht22`, `ir_control` e `spectro`
+  (pin, soglie, cartelle) richiedono ancora il riavvio.
 - **Le modifiche ai job** (`gui.py:696/718/732` aggiungono, eliminano e modificano voci di
   `gpio_pins` in A) non arrivano mai allo scheduler, che vive su B.
 - **Rischio di sovrascrittura**: `save_config()` riversa l'**intero** A. Chiunque scriva sul

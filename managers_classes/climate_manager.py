@@ -52,7 +52,6 @@ class ClimateManager():
         self.logger.info("AC_CONTROL: Controllo automatico condizionatore ## ATTIVATO ##")
 
         def ac_control_loop():
-            interval = self.configs.get('ir_control', {}).get('control_time', 15)
             while not self._stop_event.is_set():
                 if self.ambient.last_T is not None and self.ambient.last_H is not None:
                     try:
@@ -63,7 +62,9 @@ class ClimateManager():
                             on_command_sent(last_cmd)
                     except Exception as e:
                         self.logger.error(f"AC_CONTROL: Errore nel loop di controllo: {e}")
-                # control_time e' espresso in minuti (logica di main)
+                # control_time e' espresso in minuti (logica di main) e riletto a
+                # ogni ciclo: un nuovo valore vale senza riavviare
+                interval = self.configs.get('ir_control', {}).get('control_time', 15)
                 self._stop_event.wait(interval * 60)
 
             self.logger.info("AC_CONTROL: Controllo automatico condizionatore ## DISATTIVATO ##")

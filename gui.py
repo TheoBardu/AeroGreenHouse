@@ -12,7 +12,7 @@ import logging
 from queue import Queue
 
 from helper_aeroGreenHouse import aeroHelper
-from managers_classes import arduino_link
+from managers_classes import arduino_link, time_units
 from managers_classes.custom_processes import CustomProcessStore
 from sensors.spectrometer import mcari2_as7265x as spectro
 
@@ -637,11 +637,36 @@ class AeroGreenHouseGUI:
     # ------------------------------------------------------------------
     # Tab: Configurazione
     # ------------------------------------------------------------------
+    def _time_field(self, parent, text, path, row, column):
+        """
+        Campo di tempo: etichetta, numero ed elenco delle unita' di misura.
+
+        Cambiare unita' non tocca il numero: e' il suo significato a cambiare.
+        La conversione nell'unita' del file avviene solo al salvataggio.
+
+        :param path: chiave di time_units.TIME_PARAMS
+        """
+        ttk.Label(parent, text=text).grid(row=row, column=column, sticky=tk.W,
+                                          padx=(20 if column else 0, 0))
+        value_var = tk.StringVar(value=time_units.display_value(self.config, path))
+        unit_var = tk.StringVar(
+            value=time_units.UNIT_LABELS[time_units.get_unit(self.config, path)])
+        self.time_vars[path] = (value_var, unit_var)
+
+        box = tk.Frame(parent, bg=self.COL_CARD)
+        box.grid(row=row, column=column + 1, sticky=tk.W)
+        ttk.Entry(box, textvariable=value_var, width=10).pack(side=tk.LEFT)
+        ttk.Combobox(box, textvariable=unit_var, state='readonly', width=13,
+                     values=list(time_units.UNIT_LABELS.values())).pack(side=tk.LEFT, padx=(4, 0))
+
     def create_config_tab(self, parent):
         """Tab per modificare la configurazione"""
         # Il contenuto e' piu' alto della finestra: va reso scrollabile.
         # Da qui in poi `parent` e' l'area interna scrollabile.
         parent, config_canvas = self._make_scrollable(parent)
+
+        # Campi di tempo: percorso nel config -> (var numero, var unita')
+        self.time_vars = {}
 
         # Frame per T_var
         t_frame = self._card(parent, "Variabili Temperatura")
@@ -663,9 +688,7 @@ class AeroGreenHouseGUI:
         self.dht_pin_var = tk.StringVar(value=str(self.config.get('dht22', {}).get('pin', 27)))
         ttk.Entry(dht_frame, textvariable=self.dht_pin_var, width=10).grid(row=0, column=1, sticky=tk.W)
 
-        ttk.Label(dht_frame, text="Intervallo Lettura (s):").grid(row=0, column=2, sticky=tk.W, padx=(20, 0))
-        self.dht_interval_var = tk.StringVar(value=str(self.config.get('dht22', {}).get('read_interval', 5)))
-        ttk.Entry(dht_frame, textvariable=self.dht_interval_var, width=10).grid(row=0, column=3, sticky=tk.W)
+        self._time_field(dht_frame, "Intervallo Lettura:", 'dht22.read_interval', row=0, column=2)
 
         # Frame per IR Control
         ir_frame = self._card(parent, "IR Control (Condizionatore)")
@@ -679,13 +702,9 @@ class AeroGreenHouseGUI:
         self.ir_file_var = tk.StringVar(value=self.config.get('ir_control', {}).get('file_ac_name', 'ac_controller.json'))
         ttk.Entry(ir_frame, textvariable=self.ir_file_var, width=30).grid(row=0, column=3, sticky=tk.W)
 
-        ttk.Label(ir_frame, text="Tempo max accensione (min):").grid(row=1, column=0, sticky=tk.W)
-        self.ir_time_max_var = tk.StringVar(value=str(self.config.get('ir_control', {}).get('time_max_on', 30.0)))
-        ttk.Entry(ir_frame, textvariable=self.ir_time_max_var, width=10).grid(row=1, column=1, sticky=tk.W)
+        self._time_field(ir_frame, "Tempo max accensione:", 'ir_control.time_max_on', row=1, column=0)
 
-        ttk.Label(ir_frame, text="Separazione controllo (min):").grid(row=1, column=2, sticky=tk.W)
-        self.ir_time_sep_var = tk.StringVar(value=str(self.config.get('ir_control', {}).get('control_time', 15)))
-        ttk.Entry(ir_frame, textvariable=self.ir_time_sep_var, width=10).grid(row=1, column=3, sticky=tk.W)
+        self._time_field(ir_frame, "Separazione controllo:", 'ir_control.control_time', row=1, column=2)
 
         ttk.Label(ir_frame, text="Temp accensione (°C):").grid(row=2, column=0, sticky=tk.W)
         self.ir_T_max_var = tk.StringVar(value=str(self.config.get('ir_control', {}).get('T_max', 25.0)))
@@ -704,15 +723,9 @@ class AeroGreenHouseGUI:
 
         w = self.config.get('water', {})
 
-        ttk.Label(water_cfg_frame, text="Intervallo lettura pH (s):").grid(row=0, column=0, sticky=tk.W)
-        self.water_ph_interval_var = tk.StringVar(value=str(w.get('ph_read_interval', 1800)))
-        ttk.Entry(water_cfg_frame, textvariable=self.water_ph_interval_var,
-                  width=10).grid(row=0, column=1, sticky=tk.W)
+        self._time_field(water_cfg_frame, "Intervallo lettura pH:", 'water.ph_read_interval', row=0, column=0)
 
-        ttk.Label(water_cfg_frame, text="Intervallo lettura EC (s):").grid(row=0, column=2, sticky=tk.W, padx=(20, 0))
-        self.water_ec_interval_var = tk.StringVar(value=str(w.get('ec_read_interval', 1800)))
-        ttk.Entry(water_cfg_frame, textvariable=self.water_ec_interval_var,
-                  width=10).grid(row=0, column=3, sticky=tk.W)
+        self._time_field(water_cfg_frame, "Intervallo lettura EC:", 'water.ec_read_interval', row=0, column=2)
 
         ttk.Label(water_cfg_frame, text="pH minimo:").grid(row=1, column=0, sticky=tk.W)
         self.water_ph_min_var = tk.StringVar(value=str(w.get('ph_min', 5.5)))
@@ -780,9 +793,7 @@ class AeroGreenHouseGUI:
         self.tank_low_var = tk.StringVar(value=str(tank.get('water_low_threshold_l', 3.0)))
         ttk.Entry(tank_cfg_frame, textvariable=self.tank_low_var, width=10).grid(row=2, column=3, sticky=tk.W)
 
-        ttk.Label(tank_cfg_frame, text="Intervallo lettura (s):").grid(row=3, column=0, sticky=tk.W)
-        self.tank_interval_var = tk.StringVar(value=str(tank.get('read_interval', 300)))
-        ttk.Entry(tank_cfg_frame, textvariable=self.tank_interval_var, width=10).grid(row=3, column=1, sticky=tk.W)
+        self._time_field(tank_cfg_frame, "Intervallo lettura:", 'tank.read_interval', row=3, column=0)
 
         ttk.Label(tank_cfg_frame, text="N. campioni:").grid(row=3, column=2, sticky=tk.W, padx=(20, 0))
         self.tank_nsamples_var = tk.StringVar(value=str(tank.get('n_samples', 5)))
@@ -800,9 +811,7 @@ class AeroGreenHouseGUI:
 
         sp = self.config.get('spectro', {})
 
-        ttk.Label(spectro_cfg_frame, text="Intervallo lettura (s):").grid(row=0, column=0, sticky=tk.W)
-        self.spectro_interval_var = tk.StringVar(value=str(sp.get('read_interval', 3600)))
-        ttk.Entry(spectro_cfg_frame, textvariable=self.spectro_interval_var, width=10).grid(row=0, column=1, sticky=tk.W)
+        self._time_field(spectro_cfg_frame, "Intervallo lettura:", 'spectro.read_interval', row=0, column=0)
 
         ttk.Label(spectro_cfg_frame, text="N. misure nello storico:").grid(row=0, column=2, sticky=tk.W, padx=(20, 0))
         self.spectro_history_var = tk.StringVar(value=str(sp.get('history_len', 10)))
@@ -832,9 +841,7 @@ class AeroGreenHouseGUI:
                   foreground=self.COL_FAINT).grid(row=1, column=0, columnspan=4,
                                                   sticky=tk.W, pady=(4, 4))
 
-        ttk.Label(growth_cfg_frame, text="Intervallo misura (giorni):").grid(row=2, column=0, sticky=tk.W)
-        self.growth_interval_var = tk.StringVar(value=str(g.get('read_interval_days', 1)))
-        ttk.Entry(growth_cfg_frame, textvariable=self.growth_interval_var, width=10).grid(row=2, column=1, sticky=tk.W)
+        self._time_field(growth_cfg_frame, "Intervallo misura:", 'plant_growth.read_interval_days', row=2, column=0)
 
         ttk.Label(growth_cfg_frame, text="N. campioni:").grid(row=2, column=2, sticky=tk.W, padx=(20, 0))
         self.growth_nsamples_var = tk.StringVar(value=str(g.get('n_samples', 3)))
@@ -860,10 +867,7 @@ class AeroGreenHouseGUI:
 
         cam = self.config.get('camera', {})
 
-        ttk.Label(camera_cfg_frame, text="Separazione scatti (ore):").grid(row=0, column=0, sticky=tk.W)
-        self.camera_hours_var = tk.StringVar(value=str(cam.get('separation_hours', 2)))
-        ttk.Entry(camera_cfg_frame, textvariable=self.camera_hours_var, width=10).grid(
-            row=0, column=1, sticky=tk.W)
+        self._time_field(camera_cfg_frame, "Separazione scatti:", 'camera.separation_hours', row=0, column=0)
 
         ttk.Label(camera_cfg_frame, text="Esposizione (s):").grid(row=1, column=0, sticky=tk.W)
         self.camera_exposure_var = tk.StringVar(value=self._camera_exposure_text(cam))
@@ -928,9 +932,7 @@ class AeroGreenHouseGUI:
         reload_frame = self._card(parent, "Impostazioni Sistema")
         reload_frame.pack(fill=tk.X, padx=10, pady=10)
 
-        ttk.Label(reload_frame, text="Config Reload Interval (s):").grid(row=0, column=0, sticky=tk.W)
-        self.reload_interval_var = tk.StringVar(value=str(self.config.get('config_reload_interval', 4)))
-        ttk.Entry(reload_frame, textvariable=self.reload_interval_var, width=10).grid(row=0, column=1, sticky=tk.W)
+        self._time_field(reload_frame, "Config Reload Interval:", 'config_reload_interval', row=0, column=0)
 
         # Bottone Salva
         btn_frame = tk.Frame(parent, bg=self.COL_BG)
@@ -2853,19 +2855,22 @@ class AeroGreenHouseGUI:
     def save_config_changes(self):
         """Salva i cambiamenti della configurazione"""
         try:
+            # Prima si convertono tutti i tempi: se uno non e' valido ci si
+            # ferma qui, senza lasciare la configurazione modificata a meta'.
+            tempi = {}
+            for path, (value_var, unit_var) in self.time_vars.items():
+                unit = time_units.unit_from_label(unit_var.get())
+                tempi[path] = (time_units.to_native(path, value_var.get(), unit), unit)
+
             self.config['T_var']['Topt'] = float(self.t_opt_var.get())
             self.config['T_var']['Hopt'] = float(self.h_opt_var.get())
             self.config['dht22']['pin'] = int(self.dht_pin_var.get())
-            self.config['dht22']['read_interval'] = int(self.dht_interval_var.get())
             self.config['log']['directory'] = self.log_dir_var.get()
             self.config['log']['filename'] = self.log_file_var.get()
             self.config['log']['level'] = self.log_level_var.get()
-            self.config['config_reload_interval'] = int(self.reload_interval_var.get())
             self.config.setdefault('ir_control', {})
             self.config['ir_control']['tx_pin'] = int(self.ir_tx_pin_var.get())
             self.config['ir_control']['file_ac_name'] = self.ir_file_var.get()
-            self.config['ir_control']['time_max_on'] = float(self.ir_time_max_var.get())
-            self.config['ir_control']['control_time'] = float(self.ir_time_sep_var.get())
             self.config['ir_control']['T_max'] = float(self.ir_T_max_var.get())
             self.config['ir_control']['H_max'] = float(self.ir_H_max_var.get())
 
@@ -2877,8 +2882,6 @@ class AeroGreenHouseGUI:
 
             # Sezione acqua (pH / EC)
             self.config.setdefault('water', {})
-            self.config['water']['ph_read_interval'] = int(self.water_ph_interval_var.get())
-            self.config['water']['ec_read_interval'] = int(self.water_ec_interval_var.get())
             self.config['water']['ph_min'] = float(self.water_ph_min_var.get())
             self.config['water']['ph_max'] = float(self.water_ph_max_var.get())
             self.config['water']['ec_min'] = float(self.water_ec_min_var.get())
@@ -2893,20 +2896,17 @@ class AeroGreenHouseGUI:
             self.config['tank']['sensor_offset_cm'] = float(self.tank_offset_var.get())
             self.config['tank']['tank_area_cm2'] = float(self.tank_area_var.get())
             self.config['tank']['water_low_threshold_l'] = float(self.tank_low_var.get())
-            self.config['tank']['read_interval'] = int(self.tank_interval_var.get())
             self.config['tank']['n_samples'] = int(self.tank_nsamples_var.get())
             self.config['tank']['saving_dir'] = self.tank_dir_var.get()
 
             # Sezione spettrometro (spectro)
             self.config.setdefault('spectro', {})
-            self.config['spectro']['read_interval'] = int(self.spectro_interval_var.get())
             self.config['spectro']['history_len'] = int(self.spectro_history_var.get())
             self.config['spectro']['saving_dir'] = self.spectro_dir_var.get()
 
             # Sezione crescita (plant_growth)
             self.config.setdefault('plant_growth', {})
             self.config['plant_growth']['reference_height_cm'] = float(self.growth_ref_var.get())
-            self.config['plant_growth']['read_interval_days'] = float(self.growth_interval_var.get())
             self.config['plant_growth']['n_samples'] = int(self.growth_nsamples_var.get())
             self.config['plant_growth']['decimals'] = int(self.growth_decimals_var.get())
             self.config['plant_growth']['history_len'] = int(self.growth_history_var.get())
@@ -2914,7 +2914,6 @@ class AeroGreenHouseGUI:
 
             # Sezione camera
             self.config.setdefault('camera', {})
-            self.config['camera']['separation_hours'] = int(self.camera_hours_var.get())
             self.config['camera']['saving_dir'] = self.camera_dir_var.get()
             exp_us, gain = self._read_camera_exposure()
             self.config['camera']['exposure_time_us'] = exp_us
@@ -2924,6 +2923,9 @@ class AeroGreenHouseGUI:
             self.config.setdefault('Daily_Data', {})
             self.config['Daily_Data']['th_data_dir'] = self.daily_th_dir_var.get()
             self.config['Daily_Data']['plot_output_dir'] = self.daily_plot_dir_var.get()
+
+            for path, (native, unit) in tempi.items():
+                time_units.store(self.config, path, native, unit)
 
             self.save_config()
 
@@ -2935,6 +2937,12 @@ class AeroGreenHouseGUI:
             self.ah.configs['tank'] = self.config['tank']
             self.ah.configs['plant_growth'] = self.config['plant_growth']
             self.ah.configs['camera'] = self.config['camera']
+            # Tutti i tempi, anche delle sezioni non copiate qui sopra (dht22,
+            # ir_control, spectro): i loop attivi li rileggono a ogni ciclo.
+            for path, (native, unit) in tempi.items():
+                time_units.store(self.ah.configs, path, native, unit)
+            self.ac_tmax_label.config(
+                text=time_units.display_text(self.config, 'ir_control.time_max_on'))
             self.ah.arduino.reload()
         except ValueError:
             messagebox.showerror("Errore", "Inserire valori validi. Verificare i numeri.")
@@ -2942,18 +2950,17 @@ class AeroGreenHouseGUI:
     def reload_config_tab(self):
         """Ricarica la configurazione dalla tab"""
         self.config = self.load_config()
+        for path, (value_var, unit_var) in self.time_vars.items():
+            value_var.set(time_units.display_value(self.config, path))
+            unit_var.set(time_units.UNIT_LABELS[time_units.get_unit(self.config, path)])
         self.t_opt_var.set(str(self.config.get('T_var', {}).get('Topt', 18)))
         self.h_opt_var.set(str(self.config.get('T_var', {}).get('Hopt', 65)))
         self.dht_pin_var.set(str(self.config.get('dht22', {}).get('pin', 27)))
-        self.dht_interval_var.set(str(self.config.get('dht22', {}).get('read_interval', 5)))
         self.log_dir_var.set(self.config.get('log', {}).get('directory', ''))
         self.log_file_var.set(self.config.get('log', {}).get('filename', ''))
         self.log_level_var.set(self.config.get('log', {}).get('level', 'INFO'))
-        self.reload_interval_var.set(str(self.config.get('config_reload_interval', 4)))
         self.ir_tx_pin_var.set(str(self.config.get('ir_control', {}).get('tx_pin', 21)))
         self.ir_file_var.set(self.config.get('ir_control', {}).get('file_ac_name', 'ac_controller.json'))
-        self.ir_time_max_var.set(str(self.config.get('ir_control', {}).get('time_max_on', 30)))
-        self.ir_time_sep_var.set(str(self.config.get('ir_control', {}).get('control_time', 30)))
         self.ir_T_max_var.set(str(self.config.get('ir_control', {}).get('T_max', 25.0)))
         self.ir_H_max_var.set(str(self.config.get('ir_control', {}).get('H_max', 65.0)))
 
@@ -2965,8 +2972,6 @@ class AeroGreenHouseGUI:
         self._render_arduino_boards()
 
         w = self.config.get('water', {})
-        self.water_ph_interval_var.set(str(w.get('ph_read_interval', 1800)))
-        self.water_ec_interval_var.set(str(w.get('ec_read_interval', 1800)))
         self.water_ph_min_var.set(str(w.get('ph_min', 5.5)))
         self.water_ph_max_var.set(str(w.get('ph_max', 6.5)))
         self.water_ec_min_var.set(str(w.get('ec_min', 800)))
@@ -2980,25 +2985,21 @@ class AeroGreenHouseGUI:
         self.tank_offset_var.set(str(tank.get('sensor_offset_cm', 2.0)))
         self.tank_area_var.set(str(tank.get('tank_area_cm2', 900.0)))
         self.tank_low_var.set(str(tank.get('water_low_threshold_l', 3.0)))
-        self.tank_interval_var.set(str(tank.get('read_interval', 300)))
         self.tank_nsamples_var.set(str(tank.get('n_samples', 5)))
         self.tank_dir_var.set(tank.get('saving_dir', '/home/fishnplants/Desktop/data/TANK/'))
 
         sp = self.config.get('spectro', {})
-        self.spectro_interval_var.set(str(sp.get('read_interval', 3600)))
         self.spectro_history_var.set(str(sp.get('history_len', 10)))
         self.spectro_dir_var.set(sp.get('saving_dir', '/home/fishnplants/Desktop/data/SPECTRO/'))
 
         g = self.config.get('plant_growth', {})
         self.growth_ref_var.set(str(g.get('reference_height_cm', 70.0)))
-        self.growth_interval_var.set(str(g.get('read_interval_days', 1)))
         self.growth_nsamples_var.set(str(g.get('n_samples', 3)))
         self.growth_decimals_var.set(str(g.get('decimals', 1)))
         self.growth_history_var.set(str(g.get('history_len', 30)))
         self.growth_dir_var.set(g.get('saving_dir', '/home/fishnplants/Desktop/data/GROWTH/'))
 
         cam = self.config.get('camera', {})
-        self.camera_hours_var.set(str(cam.get('separation_hours', 2)))
         self.camera_exposure_var.set(self._camera_exposure_text(cam))
         self.camera_gain_var.set(str(cam.get('analogue_gain', 1.0)))
         self.camera_dir_var.set(cam.get('saving_dir', '/home/fishnplants/Desktop/data/IMG/'))
@@ -3336,7 +3337,7 @@ class AeroGreenHouseGUI:
         ttk.Label(params_frame, text="Tempo max ON:", font=(self.FONT_UI, 12)).grid(row=1, column=0, sticky=tk.W, padx=5, pady=5)
         self.ac_tmax_label = ttk.Label(
             params_frame,
-            text=f"{self.config.get('ir_control', {}).get('time_max_on', '--')} min",
+            text=time_units.display_text(self.config, 'ir_control.time_max_on'),
             font=(self.FONT_UI, 12, 'bold')
         )
         self.ac_tmax_label.grid(row=1, column=1, sticky=tk.W, padx=5)

@@ -115,6 +115,21 @@ async def smoke(ctrl):
         await pilot.pause()
         app._tick()
 
+        # 6a) Unita' di misura: 30 letto in minuti = 1800 s nel config
+        tabella = app.current_view().main_table()
+        tabella.move_cursor(row=tabella.get_row_index('water.ph_read_interval'))
+        await pilot.press('e')
+        await pilot.pause()
+        numero = app.screen.query_one('#f-value')
+        numero.value = '30'
+        app.screen.query_one('#f-unit').value = 'min'
+        await pilot.pause()
+        check(numero.value == '30', "il cambio di unita' ha modificato il numero")
+        await pilot.press('ctrl+s')
+        await pilot.pause()
+        check(ctrl.configs['water']['ph_read_interval'] == 1800, '30 min non salvati come 1800 s')
+        check(ctrl.time_text('water.ph_read_interval') == '30 min', "unita' scelta non ricordata")
+
         # 6b) Camera: 'f' scatta da qualsiasi riga (storico + image.jpg); con
         #     l'anteprima aperta la camera e' occupata e non si scatta
         cam = ctrl.ah.camera

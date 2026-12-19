@@ -133,7 +133,7 @@ class AeroTUI(App):
     .dialog.wide { width: 100; height: 80%; }
     .dialog.wide DataTable { height: 1fr; min-height: 6; }
     .dialog-title { margin-bottom: 1; }
-    .dialog Input { margin-bottom: 1; }
+    .dialog Input, .dialog Select { margin-bottom: 1; }
     .dialog OptionList { height: auto; max-height: 20; }
     .buttons { height: auto; margin-top: 1; align-horizontal: right; }
     .buttons Button { margin-left: 2; }

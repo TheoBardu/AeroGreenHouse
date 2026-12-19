@@ -16,7 +16,7 @@ gpio_pins:
 - name: AEROPONICS
   pin: 19
   what_type: pump
-  interval: 1200
+  interval: 8
   on_time: 5
 - name: IDROPONICS
   pin: 12
@@ -106,3 +106,17 @@ tank:
 error_log:
   saving_dir: /home/fishnplants/Desktop/data/ERRORS/
   history_len: 200
+
+# Unita' in cui GUI e TUI mostrano i tempi: s, min, h, d. I valori qui sopra
+# restano SEMPRE nella loro unita' (s, min, h o giorni, secondo il parametro).
+time_units:
+  dht22.read_interval: s
+  ir_control.time_max_on: min
+  ir_control.control_time: min
+  water.ph_read_interval: s
+  water.ec_read_interval: s
+  tank.read_interval: s
+  spectro.read_interval: s
+  plant_growth.read_interval_days: d
+  camera.separation_hours: h
+  config_reload_interval: s

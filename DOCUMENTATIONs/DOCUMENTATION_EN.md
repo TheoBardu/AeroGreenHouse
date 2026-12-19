@@ -528,6 +528,14 @@ error_log:              # §11
   history_len: 200      # errors kept in memory for the GUI
 ```
 
+**Time units.** On the Configuration screen (GUI and TUI) every interval has a list with
+`seconds (s)`, `minutes (min)`, `hours (h)`, `days (d)`. In the file the value **always**
+stays in the parameter's own unit, the one the managers expect; the `time_units` section only
+remembers the chosen unit (e.g. `water.ph_read_interval: min`), defaulting to the parameter's
+own. The conversion lives in `managers_classes/time_units.py`. Changing the unit does not
+change the number typed: 1800 s becomes 1800 min. Anyone editing the file by hand or using
+`-save set` therefore writes in the parameter's own unit.
+
 **Beware of the units**, which are not uniform and are a source of confusion:
 `interval` (jobs) is in **minutes**, `on_time` in **seconds**, `dht22.read_interval`,
 `water.*_read_interval`, `tank.read_interval` and `spectro.read_interval` in **seconds**,
@@ -1393,14 +1401,15 @@ Internal state: `last_command_sent` (`'T_low_21'`, `'dry'`, `'off'` or `None`) a
 **1. Safety timeout** — evaluated before anything else:
 
 ```python
-if self.last_command_sent in ('Tlow', 'Hlow') and self.command_sent_time is not None:
+if self.last_command_sent in ('T_low_21', 'dry') and self.command_sent_time is not None:
     elapsed_minutes = (now - self.command_sent_time) / 60.0
     if elapsed_minutes >= self.time_max_on:
         self.send_command('off'); ...; return
 ```
 
 It prevents the air conditioner from staying on for more than `time_max_on` (10 min)
-continuously.
+continuously. The check runs once per cycle (`control_time`): if T or H are still above
+threshold, the air conditioner switches back on at the next cycle.
 
 **2. Temperature (absolute priority)**
 
@@ -2612,18 +2621,11 @@ delay = BASE_DELAY ** (attempt - 1)   # 1**0=1, 1**1=1, 1**2=1
 With `BASE_DELAY = 1` the power is always 1: the retries happen at a fixed 1 s spacing, not
 1s/2s/4s as the docstring claims. The correct form would be `BASE_DELAY * (2 ** (attempt - 1))`.
 
-### 20.5 `evaluate_and_send()` — misaligned command names
+### 20.5 `evaluate_and_send()` — misaligned command names (fixed)
 
-`ir_controller/ir_controller.py:83`
-
-```python
-if self.last_command_sent in ('Tlow', 'Hlow') and ...:   # timeout check
-```
-
-But the commands actually sent and stored are `'T_low_21'` and `'dry'`, never `'Tlow'` or
-`'Hlow'`. The condition is therefore never true and the **`time_max_on` check never fires**:
-the air conditioner is never switched off by the safety timeout, only by T or H coming back
-below threshold. The list looks as if it should be `('T_low_21', 'dry')`.
+The `time_max_on` check looked for `'Tlow'` and `'Hlow'`, while the commands sent are
+`'T_low_21'` and `'dry'`: the timeout never fired. The names are now the `CMD_COOL` and
+`CMD_DRY` constants of `ir_controller.py`, used both for sending and for checking.
 
 ### 20.6 The configuration is loaded twice, into two distinct dictionaries
 
@@ -2638,8 +2640,11 @@ The same `config.yaml` is read **twice**, into two separate objects. `aeroHelper
 **its** one (B) to every manager by reference, so all the managers are consistent with each
 other; but the GUI uses A, and the two do not talk. Concrete consequences:
 
-- **Changes saved from the Configuration screen do not reach the managers** until the process
-  is restarted: the GUI writes the file and updates A, the managers keep reading B.
+- **Changes saved from the Configuration screen reach the managers only if copied into B**:
+  `save_config_changes()` does so for `arduino`, `water`, `tank`, `plant_growth`, `camera` and
+  for **all the times** (`time_units.TIME_PARAMS`), which the loops re-read every cycle: they
+  apply from the next cycle, without restarting. The other `dht22`, `ir_control` and `spectro`
+  parameters (pins, thresholds, folders) still need a restart.
 - **Job changes** (`gui.py:696/718/732` add, delete and edit `gpio_pins` entries in A) never
   reach the scheduler, which lives on B.
 - **Overwriting risk**: `save_config()` dumps **the whole** of A. Anyone writing to the file

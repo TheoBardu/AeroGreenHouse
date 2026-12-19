@@ -188,6 +188,7 @@ class SpectroManager():
                 self.logger.error(f"Errore lettura SPECTRO: {str(e)}")
 
             # Attendi l'intervallo (interrompibile)
-            self._stop_event.wait(p['interval'])
+            # Riletto a ogni ciclo: un nuovo intervallo vale senza riavviare
+            self._stop_event.wait(self._params()['interval'])
 
         self.logger.info("Lettura SPECTRO interrotta")

@@ -205,16 +205,25 @@ premi Salva**.
 La pagina è divisa in riquadri, uno per argomento. In ognuno trovi caselle da compilare;
 scorrendo verso il basso li trovi tutti.
 
+### Scegliere l'unità di misura dei tempi
+
+Accanto a ogni intervallo c'è un elenco: **seconds (s)**, **minutes (min)**, **hours (h)**,
+**days (d)**. Il numero viene letto nell'unità scelta: `30` con `minutes (min)` vuol dire ogni
+mezz'ora.
+
+> ⚠️ **Cambiando unità il numero non si converte.** Se c'è scritto `1800` in secondi e scegli
+> i minuti, diventa 1800 minuti: correggi anche il numero prima di salvare.
+
 ### Cosa si imposta, riquadro per riquadro
 
 | Riquadro | Le impostazioni che userai di più |
 |---|---|
-| **Aria (T/H)** | ogni quanti secondi misurare temperatura e umidità |
+| **Aria (T/H)** | ogni quanto misurare temperatura e umidità |
 | **Acqua — pH e conducibilità** | ogni quanto misurare pH e conducibilità (separatamente), e **quali valori considerare buoni**: pH minimo e massimo, conducibilità minima e massima |
 | **Serbatoio** | dimensioni della tanica, quanti litri di riserva far scattare come allarme, ogni quanto controllare il livello |
-| **Crescita** | ogni quanti giorni misurare l'altezza, quante misure fare ogni volta |
+| **Crescita** | ogni quanto misurare l'altezza, quante misure fare ogni volta |
 | **Spettrometro** | ogni quanto misurare l'indice di salute |
-| **Camera** | ogni quante ore scattare una foto |
+| **Camera** | ogni quanto scattare una foto |
 | **Clima** | temperatura e umidità oltre le quali accendere il condizionatore |
 | **Schede Arduino** | dove sono attaccate le sonde (vedi sotto) |
 

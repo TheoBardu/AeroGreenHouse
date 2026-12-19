@@ -263,13 +263,16 @@ class AmbientManager():
         import board
         from datetime import datetime
 
-        interval = self.configs.get('dht22', {}).get('read_interval', 5)
+        def read_interval():
+            '''Riletto a ogni attesa: un nuovo intervallo vale senza riavviare.'''
+            return self.configs.get('dht22', {}).get('read_interval', 5)
+
         pin = self.configs.get('dht22', {}).get('pin', 27)
         # Tentativi massimi di lettura per ciclo prima di arrendersi e
         # ritentare al ciclo successivo (evita il retry infinito silenzioso).
         max_retries = self.configs.get('dht22', {}).get('max_retries', 5)
 
-        self.logger.info(f"Inizio lettura AMBIENT. Intervallo: {interval}s, Pin: {pin}")
+        self.logger.info(f"Inizio lettura AMBIENT. Intervallo: {read_interval()}s, Pin: {pin}")
 
         def make_dht():
             '''Crea l'oggetto sensore. getattr al posto di eval (piu' sicuro).'''
@@ -347,7 +350,7 @@ class AmbientManager():
                         break  # stop reale richiesto
                     if temp is None:
                         # Fallimento del ciclo: NON uscire, ritenta al prossimo giro
-                        self._stop_event.wait(interval)
+                        self._stop_event.wait(read_interval())
                         continue
                     vpd = self.VPD(temp, humidity)
 
@@ -383,11 +386,11 @@ class AmbientManager():
                         self.logger.error(f"AMBIENT: not able to upload the ambient data online. Check errors if occured")
 
                     # Attendi l'intervallo (interrompibile)
-                    self._stop_event.wait(interval)
+                    self._stop_event.wait(read_interval())
 
                 except Exception as e:
                     self.logger.error(f"Errore lettura AMBIENT: {str(e)}")
-                    self._stop_event.wait(interval)
+                    self._stop_event.wait(read_interval())
         finally:
             # Libera il pin, altrimenti il riavvio della lettura fallisce
             try:

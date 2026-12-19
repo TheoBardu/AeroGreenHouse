@@ -20,7 +20,7 @@ import time
 import yaml
 
 from helper_aeroGreenHouse import aeroHelper
-from managers_classes import arduino_link
+from managers_classes import arduino_link, time_units
 from managers_classes.custom_processes import CustomProcessStore
 from main import cast_value, format_acq_date, ND  # noqa: F401 (riesportati alle viste)
 
@@ -52,15 +52,15 @@ CONFIG_LABELS = {
     'T_var.Topt': 'T ottimale (°C)',
     'T_var.Hopt': 'H ottimale (%)',
     'dht22.pin': 'DHT22 - pin',
-    'dht22.read_interval': 'DHT22 - intervallo lettura (s)',
+    'dht22.read_interval': 'DHT22 - intervallo lettura',
     'ir_control.tx_pin': 'IR - TX pin GPIO',
     'ir_control.file_ac_name': 'IR - file comandi AC',
-    'ir_control.time_max_on': 'IR - tempo max accensione (min)',
-    'ir_control.control_time': 'IR - separazione controllo (min)',
+    'ir_control.time_max_on': 'IR - tempo max accensione',
+    'ir_control.control_time': 'IR - separazione controllo',
     'ir_control.T_max': 'IR - temperatura accensione (°C)',
     'ir_control.H_max': 'IR - umidita\' accensione (%)',
-    'water.ph_read_interval': 'Intervallo lettura pH (s)',
-    'water.ec_read_interval': 'Intervallo lettura EC (s)',
+    'water.ph_read_interval': 'Intervallo lettura pH',
+    'water.ec_read_interval': 'Intervallo lettura EC',
     'water.ph_min': 'pH minimo',
     'water.ph_max': 'pH massimo',
     'water.ec_min': 'EC minima (µS/cm)',
@@ -69,19 +69,19 @@ CONFIG_LABELS = {
     'tank.sensor_offset_cm': 'Offset sensore (cm)',
     'tank.tank_area_cm2': 'Area sezione (cm²)',
     'tank.water_low_threshold_l': 'Soglia minima (L)',
-    'tank.read_interval': 'Intervallo lettura (s)',
+    'tank.read_interval': 'Intervallo lettura',
     'tank.n_samples': 'N. campioni',
-    'spectro.read_interval': 'Intervallo lettura (s)',
+    'spectro.read_interval': 'Intervallo lettura',
     'plant_growth.reference_height_cm': 'Altezza riferimento (cm)',
-    'plant_growth.read_interval_days': 'Intervallo misura (giorni)',
-    'camera.separation_hours': 'Separazione scatti (ore)',
+    'plant_growth.read_interval_days': 'Intervallo misura',
+    'camera.separation_hours': 'Separazione scatti',
     'camera.exposure_time_us': 'Esposizione (µs, 0 = automatica)',
     'camera.analogue_gain': 'Guadagno analogico',
-    'config_reload_interval': 'Config reload interval (s)',
+    'config_reload_interval': 'Config reload interval',
 }
 
 # Le sezioni gestite da altre schermate non compaiono in Configurazione.
-CONFIG_HIDDEN = ('gpio_pins', 'custom_processes')
+CONFIG_HIDDEN = ('gpio_pins', 'custom_processes', time_units.SECTION)
 
 TRUE_WORDS = ('true', 'yes', 'on', 'si', 'sì', '1')
 FALSE_WORDS = ('false', 'no', 'off', '0')
@@ -508,6 +508,26 @@ class Controller:
             # Porte e pin delle sonde: i manager li usano solo dopo un reload.
             self.ah.arduino.reload()
         return vecchio, nuovo
+
+    def time_text(self, path):
+        """Tempo di configurazione nell'unita' scelta, es. '30 min'."""
+        return time_units.display_text(self.configs, path)
+
+    def set_time(self, path, raw, unit):
+        """
+        Modifica un tempo in memoria: `raw` e' espresso in `unit`.
+
+        :return: (vecchio, nuovo) come testo con unita'
+        :raises ValueError: se il valore non e' un numero maggiore di zero
+        """
+        vecchio = self.time_text(path)
+        try:
+            native = time_units.to_native(path, raw, unit)
+        except ValueError:
+            raise ValueError("valore atteso: un numero maggiore di zero")
+        time_units.store(self.configs, path, native, unit)
+        self.config_dirty = True
+        return vecchio, self.time_text(path)
 
     def write_config(self):
         """Scrive la configurazione corrente sul file (come 'Salva' della GUI)."""

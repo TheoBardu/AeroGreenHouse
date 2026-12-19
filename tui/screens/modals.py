@@ -7,7 +7,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList
-from textual.widgets import Button, DataTable, Footer, Input, Label, OptionList, Static
+from textual.widgets import Button, DataTable, Footer, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from tui.screens.base import fill_table, make_table, selected_key
@@ -49,6 +49,8 @@ class FormScreen(ModalScreen):
     Form con uno o piu' campi di testo. Ritorna {chiave: testo} o None.
 
     :param fields: lista di (chiave, etichetta, valore_iniziale)
+    :param choices: {chiave: [(testo, valore)]} per i campi da mostrare come
+                    elenco a discesa invece che come casella di testo
     """
 
     BINDINGS = [
@@ -56,18 +58,23 @@ class FormScreen(ModalScreen):
         Binding('ctrl+s', 'submit', 'Salva'),
     ]
 
-    def __init__(self, title, fields, note=''):
+    def __init__(self, title, fields, note='', choices=None):
         super().__init__()
         self.title_text = title
         self.fields = fields
         self.note = note
+        self.choices = choices or {}
 
     def compose(self):
         with Vertical(classes='dialog'):
             yield Static(f"[b]{self.title_text}[/b]", classes='dialog-title')
             for key, label, value in self.fields:
                 yield Label(label)
-                yield Input(value='' if value is None else str(value), id=f"f-{key}")
+                if key in self.choices:
+                    yield Select(self.choices[key], value=value, allow_blank=False,
+                                 id=f"f-{key}")
+                else:
+                    yield Input(value='' if value is None else str(value), id=f"f-{key}")
             if self.note:
                 yield Static(f"[dim]{self.note}[/dim]")
             yield Static("[dim]Invio o Ctrl+S per salvare, Esc per annullare[/dim]")
@@ -85,7 +92,7 @@ class FormScreen(ModalScreen):
             self.dismiss(None)
 
     def action_submit(self):
-        self.dismiss({key: self.query_one(f"#f-{key}", Input).value
+        self.dismiss({key: self.query_one(f"#f-{key}").value
                       for key, _l, _v in self.fields})
 
     def action_cancel(self):

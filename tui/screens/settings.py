@@ -8,6 +8,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.widgets import RichLog, Static
 
+from managers_classes import time_units
 from tui.screens.base import View, fill_table, header, make_table
 from tui.screens.modals import FormScreen, TextScreen
 
@@ -35,7 +36,8 @@ class ConfigView(View):
             if sezione != sezione_corrente:
                 rows.append((f"#{sezione}", [header(sezione.upper()), '', '']))
                 sezione_corrente = sezione
-            rows.append((path, [f"  {label}", str(value), Text(path, style='dim')]))
+            testo = self.ctrl.time_text(path) if path in time_units.TIME_PARAMS else str(value)
+            rows.append((path, [f"  {label}", testo, Text(path, style='dim')]))
         fill_table(self.main_table(), rows)
         self.query_one('#dirty', Static).update(
             "[bold yellow]● Modifiche non ancora scritte su config.yaml (w per salvare)[/]"
@@ -48,18 +50,32 @@ class ConfigView(View):
         path = self.selected()
         if not path or path.startswith('#'):
             return
+        is_time = path in time_units.TIME_PARAMS
         vecchio = self.ctrl.get_value(path)
 
         def fatto(res):
             if res is None:
                 return
             try:
-                prima, dopo = self.ctrl.set_value(path, res['value'])
+                if is_time:
+                    prima, dopo = self.ctrl.set_time(path, res['value'], res['unit'])
+                else:
+                    prima, dopo = self.ctrl.set_value(path, res['value'])
             except ValueError as e:
                 self.app.notify(f"{path}: {e}", severity='error', title='Valore non valido')
                 return
             self.app.notify(f"{path}: {prima} → {dopo}  (w per scriverlo su file)")
             self.refresh_data()
+
+        if is_time:
+            configs = self.ctrl.configs
+            self.app.push_screen(FormScreen(
+                f"Modifica {path}",
+                [('value', 'Valore', time_units.display_value(configs, path)),
+                 ('unit', "Unita' di misura", time_units.get_unit(configs, path))],
+                note="Cambiando unita' il numero resta uguale e viene letto nella nuova unita'.",
+                choices={'unit': [(t, u) for u, t in time_units.UNIT_LABELS.items()]}), fatto)
+            return
 
         self.app.push_screen(FormScreen(
             f"Modifica {path}", [('value', f"Valore ({type(vecchio).__name__})", vecchio)],
