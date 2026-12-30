@@ -473,6 +473,9 @@ plant_growth:
 camera:
   separation_hours: 2   # [hours] time between shots
   saving_dir: /home/fishnplants/Desktop/data/IMG/
+  pause_enabled: false  # true = no periodic shots in the window below
+  pause_start: '22:00'  # window start (included), quoted HH:MM
+  pause_end: '06:00'    # window end (excluded)
 Daily_Data:
   th_data_dir:     /home/fishnplants/Desktop/data/TH/
   water_data_dir:  /home/fishnplants/Desktop/data/WATER/
@@ -2245,6 +2248,18 @@ Every shot produces **two files**: a historical one with a timestamp
 (`YYYY-MM-DD_HH-MM-SS.jpg`) and a fixed-name copy `image.jpg`, which is the one `uploader.py`
 pushes to GitHub — the fixed name lets the website always point at the same URL for the latest
 photo.
+
+**Photo-free time window.** With `camera.pause_enabled: true`, periodic shots falling between
+`pause_start` (included) and `pause_end` (excluded) are skipped, including the one taken when
+acquisition starts. If the start is later than the end, the window crosses midnight. The
+cadence does not change: nothing is caught up at the end of the window, the next shot stays at
+its normal time. Each skip is an INFO line in the log.
+
+`_acquisition_loop` calls `in_pause()` at every shot time, so a window changed from the GUI
+(Config tab, "Salva Configurazione"), TUI or CLI applies from the next shot, with no restart.
+Editing `config.yaml` by hand does require a restart. The interfaces reject invalid or equal
+times; if they are in the file, the window is ignored with a warning. Manual shots ("Scatta
+foto") are not subject to the window.
 
 ### 14.2 Live preview
 

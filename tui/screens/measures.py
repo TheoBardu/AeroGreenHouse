@@ -258,6 +258,8 @@ class CameraView(GroupView):
         acq = [
             ('Ultima foto', r.get('path', ND), when(r.get('timestamp')) if r else ''),
             ('Separazione scatti', self.ctrl.time_text('camera.separation_hours'), ''),
+            ('Fascia senza foto', cam.pause_text(),
+             'in pausa ora' if cam.in_pause() else 'Configurazione › camera'),
             ('Esposizione', fmt(exp_us / 1_000_000, 'g', 's') if exp_us else 'automatica',
              'Configurazione › camera'),
         ]

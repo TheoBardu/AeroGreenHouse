@@ -1,5 +1,6 @@
 import glob
 import os
+import re
 import shutil
 import threading
 from datetime import datetime
@@ -17,11 +18,60 @@ DEFAULT_SAVING_DIR = "/home/fishnplants/Desktop/data/IMG/"
 DEFAULT_SEPARATION_HOURS = 2
 DEFAULT_ANALOGUE_GAIN = 1.0
 
+# Fascia oraria senza foto (chiavi della sezione 'camera')
+PAUSE_DEFAULTS = {
+    'pause_enabled': False,
+    'pause_start': '22:00',
+    'pause_end': '06:00',
+}
+
 # Esposizione manuale: i primi frame dopo start() possono avere ancora la
 # vecchia esposizione. Se ne scartano al massimo EXPOSURE_MAX_FRAMES, finche'
 # quella reale non e' entro EXPOSURE_TOLERANCE dal valore richiesto.
 EXPOSURE_TOLERANCE = 0.05
 EXPOSURE_MAX_FRAMES = 5
+
+
+# =====================================================================
+# Orari della fascia senza foto
+# =====================================================================
+
+def parse_hhmm(value) -> int:
+    '''
+    Converte un orario HH:MM in minuti dalla mezzanotte.
+
+    Accetta anche un intero: YAML legge 22:00 senza virgolette come numero in
+    base 60, cioe' 1320, che sono proprio i minuti dalla mezzanotte.
+
+    :raises ValueError: se non e' un orario fra 00:00 e 23:59
+    '''
+    if isinstance(value, int) and not isinstance(value, bool):
+        if 0 <= value < 24 * 60:
+            return value
+    else:
+        m = re.fullmatch(r'([0-9]{1,2}):([0-9]{2})', str(value).strip())
+        if m and int(m[1]) < 24 and int(m[2]) < 60:
+            return int(m[1]) * 60 + int(m[2])
+    raise ValueError(f"orario non valido: '{value}' (atteso HH:MM, es. 22:00)")
+
+
+def format_hhmm(value) -> str:
+    '''Orario in forma HH:MM ('6:00' -> '06:00'). ValueError se non valido.'''
+    minuti = parse_hhmm(value)
+    return f"{minuti // 60:02d}:{minuti % 60:02d}"
+
+
+def check_pause(start, end) -> tuple:
+    '''
+    Controlla una fascia oraria.
+
+    :return: (inizio, fine) in forma HH:MM
+    :raises ValueError: se un orario non e' valido o se sono uguali
+    '''
+    start, end = format_hhmm(start), format_hhmm(end)
+    if start == end:
+        raise ValueError("inizio e fine della fascia senza foto devono essere diversi")
+    return start, end
 
 
 # =====================================================================
@@ -84,6 +134,13 @@ class CameraManager():
         self.configs = configs
         self.logger = logger
 
+        # Un config.yaml precedente non ha queste chiavi, e CLI e TUI possono
+        # modificare solo quelle presenti.
+        if not self.configs.get('camera'):
+            self.configs['camera'] = {}
+        for chiave, valore in PAUSE_DEFAULTS.items():
+            self.configs['camera'].setdefault(chiave, valore)
+
         # Ultimo scatto (path + data) per la scheda Camera. Come last_result di
         # AmbientManager si puo' rileggere da disco: e' solo informativo.
         self.last_photo = load_last_photo(self.saving_dir())
@@ -125,6 +182,51 @@ class CameraManager():
         '''Guadagno analogico, usato solo con l'esposizione manuale.'''
         return float(self.configs.get('camera', {}).get('analogue_gain',
                                                         DEFAULT_ANALOGUE_GAIN))
+
+    ###########################################
+    # Fascia oraria senza foto
+    ###########################################
+    def pause_window(self):
+        '''
+        Fascia in cui l'acquisizione periodica non scatta.
+
+        :return: (inizio, fine) in forma HH:MM, None se disattivata
+        :raises ValueError: se gli orari nel config non sono validi
+        '''
+        cam = {**PAUSE_DEFAULTS, **self.configs.get('camera', {})}
+        if not cam['pause_enabled']:
+            return None
+        return check_pause(cam['pause_start'], cam['pause_end'])
+
+    def in_pause(self, now=None):
+        '''
+        True se `now` (default: adesso) cade nella fascia senza foto.
+
+        L'inizio e' compreso e la fine no. Con inizio > fine la fascia passa la
+        mezzanotte. Con orari non validi ritorna False: meglio una foto in piu'
+        che perderle senza accorgersene.
+        '''
+        try:
+            fascia = self.pause_window()
+        except ValueError:
+            return False
+        if fascia is None:
+            return False
+
+        start, end = (parse_hhmm(o) for o in fascia)
+        now = now or datetime.now()
+        t = now.hour * 60 + now.minute
+        if start < end:
+            return start <= t < end
+        return t >= start or t < end
+
+    def pause_text(self):
+        '''Descrizione della fascia per le interfacce, es. '22:00 → 06:00'.'''
+        try:
+            fascia = self.pause_window()
+        except ValueError:
+            return 'orari non validi'
+        return 'disattivata' if fascia is None else f"{fascia[0]} → {fascia[1]}"
 
     ###########################################
     # Esposizione
@@ -261,15 +363,28 @@ class CameraManager():
         L'attesa usa _stop_event.wait invece di sleep, altrimenti "Disattiva
         acquisizione" resterebbe senza effetto fino allo scatto successivo (con
         separation_hours=2, fino a due ore).
+
+        Uno scatto che cade nella fascia senza foto viene saltato, senza
+        recupero: il successivo resta alla scadenza normale. La fascia si
+        rilegge ogni volta, quindi si puo' cambiare ad acquisizione avviata.
         '''
         self.logger.info(f"Inizio acquisizione CAMERA. Uno scatto ogni "
                          f"{self.separation_hours()} ore")
 
         while not self._stop_event.is_set():
             try:
-                photo = self.take_picture()
-                if on_capture is not None:
-                    on_capture(photo)
+                self.pause_window()
+            except ValueError as e:
+                self.logger.warning(f"CAMERA: fascia senza foto ignorata, {e}")
+
+            try:
+                if self.in_pause():
+                    self.logger.info(f"CAMERA: scatto saltato "
+                                     f"(fascia senza foto {self.pause_text()})")
+                else:
+                    photo = self.take_picture()
+                    if on_capture is not None:
+                        on_capture(photo)
             except Exception as e:
                 self.logger.error(f"Errore scatto CAMERA: {str(e)}")
 

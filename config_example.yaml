@@ -43,6 +43,10 @@ camera:
   saving_dir: /home/fishnplants/Desktop/data/IMG/
   exposure_time_us: 10000
   analogue_gain: 1.0
+  # Fascia oraria senza foto (acquisizione periodica): orari HH:MM fra virgolette
+  pause_enabled: false
+  pause_start: '22:00'
+  pause_end: '06:00'
 Daily_Data:
   th_data_dir: /home/fishnplants/Desktop/data/TH/
   water_data_dir: /home/fishnplants/Desktop/data/WATER/

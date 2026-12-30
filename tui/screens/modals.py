@@ -51,6 +51,8 @@ class FormScreen(ModalScreen):
     :param fields: lista di (chiave, etichetta, valore_iniziale)
     :param choices: {chiave: [(testo, valore)]} per i campi da mostrare come
                     elenco a discesa invece che come casella di testo
+    :param enabled_by: {chiave: chiave_elenco} campi compilabili solo quando
+                       l'elenco indicato (con valori True/False) e' su True
     """
 
     BINDINGS = [
@@ -58,12 +60,13 @@ class FormScreen(ModalScreen):
         Binding('ctrl+s', 'submit', 'Salva'),
     ]
 
-    def __init__(self, title, fields, note='', choices=None):
+    def __init__(self, title, fields, note='', choices=None, enabled_by=None):
         super().__init__()
         self.title_text = title
         self.fields = fields
         self.note = note
         self.choices = choices or {}
+        self.enabled_by = enabled_by or {}
 
     def compose(self):
         with Vertical(classes='dialog'):
@@ -81,6 +84,16 @@ class FormScreen(ModalScreen):
             with Horizontal(classes='buttons'):
                 yield Button('Salva', id='save', variant='success')
                 yield Button('Annulla', id='cancel')
+
+    def on_mount(self):
+        self._update_enabled()
+
+    def on_select_changed(self, _event):
+        self._update_enabled()
+
+    def _update_enabled(self):
+        for key, elenco in self.enabled_by.items():
+            self.query_one(f"#f-{key}").disabled = not self.query_one(f"#f-{elenco}").value
 
     def on_input_submitted(self, _event):
         self.action_submit()

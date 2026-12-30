@@ -97,7 +97,7 @@ Stesse schede della GUI, nello stesso ordine.
 | # | Scheda | Cosa mostra / cosa si fa |
 |---|---|---|
 | 1 | Riepilogo | ultimo valore di T, H, VPD, serbatoio, pH, EC, MCARI2, crescita, foto, sintesi giornaliera, processi attivi, ultimi errori. `Invio` apre la scheda della riga |
-| 2 | Configurazione | tutti i parametri di `config.yaml`; `Invio` modifica (vale subito), `w` scrive su file, `p` porte USB, `a` test dei sensori Arduino |
+| 2 | Configurazione | tutti i parametri di `config.yaml`; `Invio` modifica (vale subito), `w` scrive su file, `p` porte USB, `a` test dei sensori Arduino. La fascia oraria senza foto (sezione camera) si imposta da un solo modulo: Sì/No, inizio e fine |
 | 3 | Processi | tutti i job e i processi di sistema con stato ATTIVO/FERMO; `spazio` li accende/spegne |
 | 4 | Job | voci `gpio_pins`: attiva/disattiva, modifica pin/interval/on time (un job attivo usa i nuovi valori dal ciclo successivo), nuovo, elimina |
 | 5 | Personalizzati | sequenze di passi (condivise con la GUI in `custom_processes.yaml`): avvio/arresto, editor con aggiunta, ordine e attese dei passi |
@@ -106,7 +106,7 @@ Stesse schede della GUI, nello stesso ordine.
 | 8 | H2O | serbatoio, pH, EC, con i valori fuori intervallo in rosso |
 | 9 | Spettro | indice MCARI2 e storico, taratura (`c`) |
 | 0 | Crescita | altezza pianta e storico, calibrazione (`c`) |
-| | Camera | acquisizione periodica, scatto immediato (`f`, da qualsiasi riga) con l'esposizione della configurazione, anteprima (serve un display) |
+| | Camera | acquisizione periodica, scatto immediato (`f`, da qualsiasi riga) con l'esposizione della configurazione, fascia oraria senza foto impostata, anteprima (serve un display) |
 | | Log | log del sistema ed errori di lettura delle sonde |
 
 Nelle schede dei sensori la tabella è divisa in gruppi (es. SERBATOIO, pH, EC): `spazio` e

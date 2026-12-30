@@ -313,6 +313,17 @@ Acquisizione foto avviata: uno scatto ogni 2 ore ('-camera stop' per fermarla).
 [2026/07/19 15:34:08] foto salvata: /home/fishnplants/Desktop/data/IMG/2026-07-19_15-34-08.jpg
 ```
 
+Gli scatti che cadono nella fascia oraria senza foto vengono saltati. La fascia si imposta
+così, anche ad acquisizione avviata, e vale dallo scatto successivo:
+
+```
+aero> -save set camera.pause_start 21:00
+aero> -save set camera.pause_end 07:00
+aero> -save set camera.pause_enabled true
+```
+
+`-camera now` scatta sempre, anche dentro la fascia.
+
 Se l'anteprima è aperta la camera è occupata:
 
 ```

@@ -21,6 +21,7 @@ import yaml
 
 from helper_aeroGreenHouse import aeroHelper
 from managers_classes import arduino_link, time_units
+from managers_classes.camera_manager import check_pause
 from managers_classes.custom_processes import CustomProcessStore
 from main import cast_value, format_acq_date, ND  # noqa: F401 (riesportati alle viste)
 
@@ -77,8 +78,14 @@ CONFIG_LABELS = {
     'camera.separation_hours': 'Separazione scatti',
     'camera.exposure_time_us': 'Esposizione (µs, 0 = automatica)',
     'camera.analogue_gain': 'Guadagno analogico',
+    'camera.pause_enabled': 'Fascia senza foto - attiva',
+    'camera.pause_start': 'Fascia senza foto - inizio',
+    'camera.pause_end': 'Fascia senza foto - fine',
     'config_reload_interval': 'Config reload interval',
 }
+
+# Fascia senza foto: le tre chiavi si modificano insieme (set_camera_pause)
+CAMERA_PAUSE_KEYS = ('camera.pause_enabled', 'camera.pause_start', 'camera.pause_end')
 
 # Le sezioni gestite da altre schermate non compaiono in Configurazione.
 CONFIG_HIDDEN = ('gpio_pins', 'custom_processes', time_units.SECTION)
@@ -528,6 +535,21 @@ class Controller:
         time_units.store(self.configs, path, native, unit)
         self.config_dirty = True
         return vecchio, self.time_text(path)
+
+    def set_camera_pause(self, enabled, start, end):
+        """
+        Modifica in memoria la fascia oraria senza foto. Vale dallo scatto
+        periodico successivo. Se disattivata gli orari salvati restano.
+
+        :return: la nuova fascia come testo
+        :raises ValueError: se gli orari non sono validi o sono uguali
+        """
+        nuovi = {'pause_enabled': enabled}
+        if enabled:
+            nuovi['pause_start'], nuovi['pause_end'] = check_pause(start, end)
+        self.configs['camera'].update(nuovi)
+        self.config_dirty = True
+        return self.ah.camera.pause_text()
 
     def write_config(self):
         """Scrive la configurazione corrente sul file (come 'Salva' della GUI)."""

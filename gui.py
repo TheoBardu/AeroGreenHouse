@@ -13,6 +13,7 @@ from queue import Queue
 
 from helper_aeroGreenHouse import aeroHelper
 from managers_classes import arduino_link, time_units
+from managers_classes.camera_manager import PAUSE_DEFAULTS, check_pause, format_hhmm
 from managers_classes.custom_processes import CustomProcessStore
 from managers_classes.weekly_files import weekly_path
 from sensors.spectrometer import mcari2_as7265x as spectro
@@ -887,11 +888,39 @@ class AeroGreenHouseGUI:
                   foreground=self.COL_FAINT).grid(row=2, column=0, columnspan=4,
                                                   sticky=tk.W, pady=(4, 4))
 
-        ttk.Label(camera_cfg_frame, text="Directory foto:").grid(row=3, column=0, sticky=tk.W)
+        # Fascia oraria senza foto: gli orari si compilano solo a casella attiva
+        self.camera_pause_var = tk.BooleanVar(value=bool(cam.get('pause_enabled', False)))
+        ttk.Checkbutton(camera_cfg_frame, text="Non scattare in una fascia oraria",
+                        variable=self.camera_pause_var,
+                        command=self._update_camera_pause_state).grid(
+            row=3, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+
+        pause_start, pause_end = self._camera_pause_texts(cam)
+        ttk.Label(camera_cfg_frame, text="Inizio (HH:MM):").grid(row=4, column=0, sticky=tk.W)
+        self.camera_pause_start_var = tk.StringVar(value=pause_start)
+        self.camera_pause_start_entry = ttk.Entry(
+            camera_cfg_frame, textvariable=self.camera_pause_start_var, width=10)
+        self.camera_pause_start_entry.grid(row=4, column=1, sticky=tk.W)
+
+        ttk.Label(camera_cfg_frame, text="Fine (HH:MM):").grid(
+            row=4, column=2, sticky=tk.W, padx=(20, 0))
+        self.camera_pause_end_var = tk.StringVar(value=pause_end)
+        self.camera_pause_end_entry = ttk.Entry(
+            camera_cfg_frame, textvariable=self.camera_pause_end_var, width=10)
+        self.camera_pause_end_entry.grid(row=4, column=3, sticky=tk.W)
+        self._update_camera_pause_state()
+
+        ttk.Label(camera_cfg_frame,
+                  text="Gli scatti periodici che cadono nella fascia vengono saltati; "
+                       "può passare la mezzanotte (es. 22:00 - 06:00).",
+                  foreground=self.COL_FAINT).grid(row=5, column=0, columnspan=4,
+                                                  sticky=tk.W, pady=(4, 4))
+
+        ttk.Label(camera_cfg_frame, text="Directory foto:").grid(row=6, column=0, sticky=tk.W)
         self.camera_dir_var = tk.StringVar(
             value=cam.get('saving_dir', '/home/fishnplants/Desktop/data/IMG/'))
         ttk.Entry(camera_cfg_frame, textvariable=self.camera_dir_var, width=50).grid(
-            row=3, column=1, columnspan=3, sticky=tk.EW)
+            row=6, column=1, columnspan=3, sticky=tk.EW)
 
         # Frame per Daily Data (elaborazione giornaliera T/H/VPD)
         daily_cfg_frame = self._card(parent, "Daily Data — elaborazione giornaliera T/H/VPD")
@@ -2853,8 +2882,46 @@ class AeroGreenHouseGUI:
             raise ValueError("esposizione o guadagno non validi")
         return round(exp_s * 1_000_000), gain
 
+    @staticmethod
+    def _camera_pause_texts(cam):
+        """Inizio e fine della fascia senza foto, come testo HH:MM."""
+        testi = []
+        for chiave in ('pause_start', 'pause_end'):
+            valore = cam.get(chiave, PAUSE_DEFAULTS[chiave])
+            try:
+                testi.append(format_hhmm(valore))
+            except ValueError:
+                testi.append(str(valore))   # si mostra com'e', da correggere
+        return testi
+
+    def _update_camera_pause_state(self):
+        """Le celle inizio/fine sono compilabili solo con la casella attiva."""
+        stato = tk.NORMAL if self.camera_pause_var.get() else tk.DISABLED
+        self.camera_pause_start_entry.config(state=stato)
+        self.camera_pause_end_entry.config(state=stato)
+
+    def _read_camera_pause(self):
+        """
+        Legge la fascia senza foto dalla card Camera.
+
+        :return: chiavi da aggiornare nella sezione camera; a casella spenta
+                 solo il flag, cosi' gli orari salvati restano.
+        :raises ValueError: se gli orari non sono validi o sono uguali
+        """
+        if not self.camera_pause_var.get():
+            return {'pause_enabled': False}
+        start, end = check_pause(self.camera_pause_start_var.get(),
+                                 self.camera_pause_end_var.get())
+        return {'pause_enabled': True, 'pause_start': start, 'pause_end': end}
+
     def save_config_changes(self):
         """Salva i cambiamenti della configurazione"""
+        try:
+            pausa = self._read_camera_pause()
+        except ValueError as e:
+            messagebox.showerror("Errore", f"Camera: {e}")
+            return
+
         try:
             # Prima si convertono tutti i tempi: se uno non e' valido ci si
             # ferma qui, senza lasciare la configurazione modificata a meta'.
@@ -2919,6 +2986,7 @@ class AeroGreenHouseGUI:
             exp_us, gain = self._read_camera_exposure()
             self.config['camera']['exposure_time_us'] = exp_us
             self.config['camera']['analogue_gain'] = gain
+            self.config['camera'].update(pausa)
 
             # Sezione elaborazione giornaliera (Daily_Data)
             self.config.setdefault('Daily_Data', {})
@@ -3003,6 +3071,11 @@ class AeroGreenHouseGUI:
         cam = self.config.get('camera', {})
         self.camera_exposure_var.set(self._camera_exposure_text(cam))
         self.camera_gain_var.set(str(cam.get('analogue_gain', 1.0)))
+        self.camera_pause_var.set(bool(cam.get('pause_enabled', False)))
+        pause_start, pause_end = self._camera_pause_texts(cam)
+        self.camera_pause_start_var.set(pause_start)
+        self.camera_pause_end_var.set(pause_end)
+        self._update_camera_pause_state()
         self.camera_dir_var.set(cam.get('saving_dir', '/home/fishnplants/Desktop/data/IMG/'))
 
         dd = self.config.get('Daily_Data', {})
@@ -4200,7 +4273,11 @@ class AeroGreenHouseGUI:
             else:
                 messagebox.showwarning("Avviso", "Acquisizione già in corso!")
             return
-        messagebox.showinfo("Successo", "Acquisizione foto avviata!")
+        messaggio = "Acquisizione foto avviata!"
+        if self.ah.camera.in_pause():
+            messaggio += (f"\n\nFascia senza foto attiva ({self.ah.camera.pause_text()}): "
+                          "gli scatti cominceranno dopo la fine della fascia.")
+        messagebox.showinfo("Successo", messaggio)
 
     def stop_camera_acquisition(self):
         """Arresta l'acquisizione periodica delle foto."""

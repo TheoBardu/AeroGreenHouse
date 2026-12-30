@@ -223,7 +223,7 @@ mezz'ora.
 | **Serbatoio** | dimensioni della tanica, quanti litri di riserva far scattare come allarme, ogni quanto controllare il livello |
 | **Crescita** | ogni quanto misurare l'altezza, quante misure fare ogni volta |
 | **Spettrometro** | ogni quanto misurare l'indice di salute |
-| **Camera** | ogni quanto scattare una foto |
+| **Camera** | ogni quanto scattare una foto e, se vuoi, una fascia oraria in cui non scattare |
 | **Clima** | temperatura e umidità oltre le quali accendere il condizionatore |
 | **Schede Arduino** | dove sono attaccate le sonde (vedi sotto) |
 
@@ -533,6 +533,12 @@ nota.
 | **📷 Attiva camera** | mostra l'**immagine dal vivo**, per inquadrare bene. Lo stesso pulsante la spegne |
 
 Sotto vedi l'**ultima foto scattata**, con data e ora.
+
+**Niente foto di notte.** In Configurazione, riquadro Camera, seleziona **Non scattare in una
+fascia oraria** e scrivi inizio e fine, per esempio `22:00` e `06:00`. Gli scatti automatici che
+cadono in quelle ore vengono saltati. Puoi cambiare gli orari quando vuoi: dopo **Salva
+Configurazione** valgono dallo scatto successivo, senza riavviare. **📸 Scatta foto** funziona
+sempre, anche in quelle ore.
 
 > **Le due funzioni non possono stare accese insieme.** La fotocamera è una sola e non può
 > essere usata da due cose contemporaneamente: se provi ad attivare l'anteprima mentre gli

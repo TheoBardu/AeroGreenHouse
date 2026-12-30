@@ -9,6 +9,8 @@ from textual.binding import Binding
 from textual.widgets import RichLog, Static
 
 from managers_classes import time_units
+from managers_classes.camera_manager import format_hhmm
+from tui.controller import CAMERA_PAUSE_KEYS
 from tui.screens.base import View, fill_table, header, make_table
 from tui.screens.modals import FormScreen, TextScreen
 
@@ -37,6 +39,8 @@ class ConfigView(View):
                 rows.append((f"#{sezione}", [header(sezione.upper()), '', '']))
                 sezione_corrente = sezione
             testo = self.ctrl.time_text(path) if path in time_units.TIME_PARAMS else str(value)
+            if path in CAMERA_PAUSE_KEYS:
+                testo = self._pause_value_text(value)
             rows.append((path, [f"  {label}", testo, Text(path, style='dim')]))
         fill_table(self.main_table(), rows)
         self.query_one('#dirty', Static).update(
@@ -49,6 +53,9 @@ class ConfigView(View):
     def action_edit(self):
         path = self.selected()
         if not path or path.startswith('#'):
+            return
+        if path in CAMERA_PAUSE_KEYS:
+            self._edit_camera_pause()
             return
         is_time = path in time_units.TIME_PARAMS
         vecchio = self.ctrl.get_value(path)
@@ -80,6 +87,40 @@ class ConfigView(View):
         self.app.push_screen(FormScreen(
             f"Modifica {path}", [('value', f"Valore ({type(vecchio).__name__})", vecchio)],
             note="La modifica vale subito per i processi in esecuzione."), fatto)
+
+    @staticmethod
+    def _pause_value_text(value):
+        """Valore di una chiave della fascia senza foto: Si'/No oppure HH:MM."""
+        if isinstance(value, bool):
+            return 'Sì' if value else 'No'
+        try:
+            return format_hhmm(value)
+        except ValueError:
+            return str(value)
+
+    def _edit_camera_pause(self):
+        """Fascia senza foto: flag e orari in un solo modulo, cambiano insieme."""
+        attiva, inizio, fine = (self.ctrl.get_value(k) for k in CAMERA_PAUSE_KEYS)
+
+        def fatto(res):
+            if res is None:
+                return
+            try:
+                testo = self.ctrl.set_camera_pause(res['enabled'], res['start'], res['end'])
+            except ValueError as e:
+                self.app.notify(str(e), severity='error', title='Valore non valido')
+                return
+            self.app.notify(f"Fascia senza foto: {testo}  (w per scriverla su file)")
+            self.refresh_data()
+
+        self.app.push_screen(FormScreen(
+            'Fascia oraria senza foto',
+            [('enabled', 'Non scattare in una fascia oraria', bool(attiva)),
+             ('start', 'Inizio (HH:MM)', self._pause_value_text(inizio)),
+             ('end', 'Fine (HH:MM)', self._pause_value_text(fine))],
+            note="Vale dallo scatto periodico successivo. Puo' passare la mezzanotte.",
+            choices={'enabled': [('Sì', True), ('No', False)]},
+            enabled_by={'start': 'enabled', 'end': 'enabled'}), fatto)
 
     def action_write(self):
         try:

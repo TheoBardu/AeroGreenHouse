@@ -223,7 +223,7 @@ half hour.
 | **Tank** | the size of the tank, how many litres of reserve should raise an alarm, how often to check the level |
 | **Growth** | how often to measure the height, how many readings to take each time |
 | **Spectrometer** | how often to measure the health index |
-| **Camera** | how often to take a photo |
+| **Camera** | how often to take a photo and, if you want, a time window with no photos |
 | **Climate** | the temperature and humidity above which the air conditioner switches on |
 | **Arduino boards** | where the probes are plugged in (see below) |
 
@@ -528,6 +528,12 @@ Photos of the plants, so you can see over weeks what you do not notice day by da
 | **📷 Start camera** | shows the **live view**, so you can frame the shot. The same button switches it off |
 
 Below you see the **last photo taken**, with date and time.
+
+**No photos at night.** In Configuration, Camera box, tick **Non scattare in una fascia
+oraria** (do not shoot in a time window) and enter start (*Inizio*) and end (*Fine*), for
+example `22:00` and `06:00`. Automatic shots falling in those hours are skipped. You can change
+the times whenever you like: after **Salva Configurazione** they apply from the next shot, with
+no restart. **📸 Scatta foto** always works, even in those hours.
 
 > **The two functions cannot both be on.** There is only one camera and it cannot be used by
 > two things at once: if you try to start the live view while automatic shots are running, the

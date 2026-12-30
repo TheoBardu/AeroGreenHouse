@@ -156,6 +156,53 @@ async def smoke(ctrl):
         check(cam.last_photo is None, "f ha scattato con l'anteprima attiva")
         cam.stop_preview()
 
+        # 6c) Fascia senza foto: un solo modulo per flag e orari, che vale
+        #     subito per il CameraManager
+        def righe_camera():
+            return {r[1]: r[2] for g in app.current_view().groups() for r in
+                    [('', *i[:2]) for i in g[2]]}
+
+        check(righe_camera().get('Fascia senza foto') == 'disattivata',
+              'fascia senza foto non disattivata in partenza')
+
+        async def apri_fascia():
+            await pilot.press('2')
+            await pilot.pause()
+            app._tick()
+            tab = app.current_view().main_table()
+            tab.move_cursor(row=tab.get_row_index('camera.pause_start'))
+            await pilot.press('e')
+            await pilot.pause()
+            return [app.screen.query_one(f'#f-{k}') for k in ('enabled', 'start', 'end')]
+
+        attiva, inizio, fine = await apri_fascia()
+        check(inizio.disabled and fine.disabled, 'orari compilabili con la fascia su No')
+        attiva.value = True
+        await pilot.pause()
+        check(not inizio.disabled and not fine.disabled, 'orari bloccati con la fascia su Si')
+        inizio.value, fine.value = '21:00', '7:00'
+        await pilot.press('ctrl+s')
+        await pilot.pause()
+        check(cam.pause_window() == ('21:00', '07:00'), 'fascia non applicata al CameraManager')
+
+        attiva, inizio, fine = await apri_fascia()
+        inizio.value = '25:00'
+        await pilot.press('ctrl+s')
+        await pilot.pause()
+        check(cam.pause_window() == ('21:00', '07:00'), 'orario non valido accettato')
+
+        await pilot.press('colon')
+        await pilot.pause()
+        for c in 'camera':
+            await pilot.press(c)
+        await pilot.press('enter')
+        await pilot.pause()
+        check(righe_camera().get('Fascia senza foto') == '21:00 → 07:00',
+              'fascia senza foto non mostrata nella scheda Camera')
+        ctrl.set_camera_pause(False, '', '')
+        check(cam.pause_window() is None and ctrl.configs['camera']['pause_start'] == '21:00',
+              'fascia non disattivata o orari persi')
+
         # 7) Exit (d): fuori da tmux non e' disponibile, la TUI resta aperta
         await pilot.press('d')
         await pilot.pause()

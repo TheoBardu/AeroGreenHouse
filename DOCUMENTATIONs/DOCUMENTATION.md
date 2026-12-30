@@ -472,6 +472,9 @@ camera:
   saving_dir: /home/fishnplants/Desktop/data/IMG/
   exposure_time_us: 500000   # [µs] tempo di esposizione; 0 o assente = automatica
   analogue_gain: 1.0         # guadagno analogico, solo con esposizione manuale
+  pause_enabled: false       # true = niente scatti periodici nella fascia qui sotto
+  pause_start: '22:00'       # inizio fascia (compreso), HH:MM fra virgolette
+  pause_end: '06:00'         # fine fascia (esclusa)
 Daily_Data:
   th_data_dir:     /home/fishnplants/Desktop/data/TH/
   water_data_dir:  /home/fishnplants/Desktop/data/WATER/
@@ -2269,6 +2272,18 @@ Con l'esposizione manuale `take_picture()`:
 
 In automatico aspetta invece un secondo, perché l'esposizione si assesti. In entrambi i
 casi il log riporta l'esposizione reale dello scatto.
+
+**Fascia oraria senza foto.** Con `camera.pause_enabled: true` gli scatti periodici che cadono
+fra `pause_start` (compreso) e `pause_end` (escluso) vengono saltati, compreso quello
+all'avvio dell'acquisizione. Se l'inizio è dopo la fine, la fascia passa la mezzanotte. La
+cadenza non cambia: nessun recupero a fine fascia, si aspetta la scadenza successiva. Ogni
+salto è una riga INFO nel log.
+
+`_acquisition_loop` chiama `in_pause()` a ogni scadenza, quindi una fascia modificata da GUI
+(tab Config, "Salva Configurazione"), TUI o CLI vale dallo scatto successivo, senza riavviare.
+Una modifica a mano di `config.yaml` richiede invece il riavvio. Orari non validi o uguali
+sono rifiutati dalle interfacce; se sono nel file, la fascia viene ignorata con un warning.
+Gli scatti manuali ("Scatta foto") non sono soggetti alla fascia.
 
 ### 14.2 Anteprima dal vivo
 

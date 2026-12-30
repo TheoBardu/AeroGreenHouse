@@ -53,6 +53,7 @@ import yaml
 
 from helper_aeroGreenHouse import aeroHelper
 from managers_classes import arduino_link
+from managers_classes.camera_manager import format_hhmm
 
 
 # Formato dei timestamp scritti dai manager (vedi ambient/tank/spectro).
@@ -535,6 +536,8 @@ class AeroCLI():
                 ore = self.ah.camera.separation_hours()
                 print(f"Acquisizione foto avviata: uno scatto ogni {ore} ore "
                       f"('-camera stop' per fermarla).")
+                if self.ah.configs['camera'].get('pause_enabled'):
+                    print(f"Fascia senza foto: {self.ah.camera.pause_text()}")
             elif self.ah.camera.is_previewing():
                 # La camera non e' condivisibile: l'anteprima la tiene occupata.
                 print("Anteprima attiva: usa '-camera preview off' prima di avviare "
@@ -830,6 +833,12 @@ class AeroCLI():
             return
 
         nuovo = cast_value(raw)
+        if dotted in ('camera.pause_start', 'camera.pause_end'):
+            try:
+                nuovo = format_hhmm(raw)
+            except ValueError as e:
+                print(f"{dotted}: {e}")
+                return
         contenitore[chiave] = nuovo
         print(f"{dotted}: {vecchio} -> {nuovo}")
         print("(usa '-save write' per rendere la modifica permanente)")
