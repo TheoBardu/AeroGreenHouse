@@ -81,6 +81,9 @@ os.makedirs(WATER_DIR, exist_ok=True)
 ERRORS_DIR = os.path.join(TEST_DATA_DIR, 'ERRORS')
 os.makedirs(ERRORS_DIR, exist_ok=True)
 
+# Registro settimanale delle irrigazioni
+IRRIGATION_DIR = os.path.join(TEST_DATA_DIR, 'IRRIGATION')
+
 # Copia del config su cui scrive la calibrazione (mai il config.yaml reale)
 SIM_CONFIG = os.path.join(TEST_DATA_DIR, 'config_sim.yaml')
 
@@ -686,6 +689,7 @@ def _sim_config(file_name):
     cfg.setdefault('camera', {})['saving_dir'] = IMG_DIR
     cfg.setdefault('water', {})['saving_dir'] = WATER_DIR
     cfg.setdefault('error_log', {})['saving_dir'] = ERRORS_DIR
+    cfg.setdefault('irrigation_log', {})['saving_dir'] = IRRIGATION_DIR
     cfg.setdefault('Daily_Data', {})['th_data_dir'] = TEST_DATA_DIR + sep
     cfg['Daily_Data']['plot_output_dir'] = PLOT_DIR
     cfg['Daily_Data']['water_data_dir'] = WATER_DIR

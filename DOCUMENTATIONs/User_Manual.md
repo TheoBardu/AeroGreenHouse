@@ -554,6 +554,12 @@ Tutto quello che il programma fa, riga per riga, in tempo reale: letture riuscit
 accese, comandi al condizionatore. Le righe sono colorate — rosso per gli errori, arancione
 per gli avvisi. Serve soprattutto se devi raccontare a qualcun altro cosa è successo.
 
+Il diario è salvato in **un file per settimana**: la data nel nome è quella del lunedì. La
+schermata mostra la settimana in corso; le precedenti restano nella stessa cartella.
+
+Le irrigazioni aeroponiche hanno anche un file tutto loro, nella cartella `IRRIGATION`: una
+riga per ogni accensione, con data, ora e secondi in cui la pompa è rimasta accesa.
+
 ### In basso: **Errori di lettura**
 
 Questa sezione elenca **solo le volte in cui una sonda non si è lasciata leggere**, con:

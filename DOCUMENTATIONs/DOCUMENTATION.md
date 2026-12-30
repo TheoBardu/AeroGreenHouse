@@ -118,6 +118,8 @@ un cavo USB e la stringa `read_us,2,3` è un dettaglio confinato in `arduino_lin
 | `managers_classes/` | I manager di categoria, uno per file |
 | `managers_classes/arduino_link.py` | **Ponte seriale verso le schede Arduino** (§5) |
 | `managers_classes/error_log.py` | `ErrorRecorder`: registro degli errori di lettura delle sonde (§11) |
+| `managers_classes/irrigation_log.py` | `IrrigationRecorder`: data, ora e durata delle irrigazioni (§6.3) |
+| `managers_classes/weekly_files.py` | file divisi per settimana, `WeeklyFileHandler` (§17) |
 | `managers_classes/water_manager.py` | `WaterManager`: pH ed EC come due job indipendenti (§10) |
 | `managers_classes/tank_manager.py` | `TankManager`: livello del serbatoio |
 | `managers_classes/plant_growth.py` | Misura dell'altezza pianta + I/O di `GROWTH.csv` |
@@ -319,20 +321,21 @@ solo se cambia (`_riep_active_keys`), quindi a serra ferma un tick non disegna n
 
 1. **Carica la configurazione** — `load_config('config.yaml')` con `yaml.safe_load`.
 2. **Configura il logging** — `logging.basicConfig` con due handler: file
-   (`<log.directory>/<log.filename>`) e console.
+   settimanale (`<log.directory>/<log.filename>_<lunedì>.log`, §17) e console.
 3. **Inizializza la GPIO** — `initialize_gpio(configs)`, una sola volta per l'intero processo.
-4. **Crea i due servizi condivisi** — e li crea **prima** dei manager, perché i manager che
+4. **Crea i tre servizi condivisi** — e li crea **prima** dei manager, perché i manager che
    hanno sonde su Arduino li ricevono nel costruttore:
 
 ```python
 self.errors  = ErrorRecorder(self.configs, self.logger)   # §11
+self.irrigation = IrrigationRecorder(self.configs, self.logger)  # §6.3
 self.arduino = ArduinoHub(self.configs, self.logger)      # §5
 ```
 
 5. **Istanzia i nove manager**, passando a ciascuno `configs`, `logger` e ciò che gli serve:
 
 ```python
-self.jobs         = JobsManager(self.configs, self.logger, self.gpios)
+self.jobs         = JobsManager(self.configs, self.logger, self.gpios, self.irrigation)
 self.ambient      = AmbientManager(self.configs, self.logger)
 self.climate      = ClimateManager(self.configs, self.logger, self.ambient)
 self.tank         = TankManager(self.configs, self.logger, self.arduino, self.errors)
@@ -525,6 +528,9 @@ tank:                   # §9
 error_log:              # §11
   saving_dir: /home/fishnplants/Desktop/data/ERRORS/
   history_len: 200      # errori tenuti in memoria per la GUI
+
+irrigation_log:         # §6.3
+  saving_dir: /home/fishnplants/Desktop/data/IRRIGATION/
 ```
 
 **Unità di misura dei tempi.** Nella schermata Configurazione (GUI e TUI) ogni intervallo ha
@@ -1189,13 +1195,28 @@ cooperativa — si abbassa un flag e il ciclo termina al successivo giro (≤ 1 
 Logica: accendi, conta i secondi, spegni.
 
 ```python
-self.gpios.output(gpio, False)        # accende (active-low)
-for i in range(irrigation_time):
-    if i == irrigation_time - 1:
-        self.gpios.output(gpio, True) # spegne
-        break
-    sleep(1)
+start, t0 = datetime.now(), monotonic()
+try:
+    self.gpios.output(gpio, False)    # accende (active-low)
+    sleep(irrigation_time)
+finally:
+    self.gpios.output(gpio, True)     # spegne sempre
+on_s = monotonic() - t0
+self.irrigation.record('AEROPONICS', start, gpio, irrigation_time, on_s)
 ```
+
+Ogni irrigazione conclusa aggiunge una riga a `IRRIGATION_<lunedì>.txt` (un file per
+settimana, in `irrigation_log.saving_dir`), scritta da `IrrigationRecorder`:
+
+```
+datetime	job	pin	set_s	on_s
+2026/12/30 08:00:00	AEROPONICS	19	30	30.0
+```
+
+`datetime` è l'istante di accensione, `set_s` la durata impostata, `on_s` quella **misurata**.
+La stessa informazione compare nel log. Con `on_time: 0` la pompa non si accende; se
+l'irrigazione precedente è ancora in corso il ciclo viene saltato. In entrambi i casi il log
+riporta un avviso.
 
 Con la configurazione attuale: ogni **1200 minuti** (20 ore) la pompa resta accesa **5 secondi**.
 
@@ -2493,10 +2514,18 @@ logging.basicConfig(
     level=getattr(logging, self.configs["log"]["level"].upper(), logging.INFO),
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler(os.path.join(log_dir, self.configs["log"]["filename"])),
+        WeeklyFileHandler(log_dir, self.configs["log"]["filename"]),
         logging.StreamHandler()
-    ])
+    ],
+    force=True)
 ```
+
+`WeeklyFileHandler` (`managers_classes/weekly_files.py`) scrive **un file per settimana** nella
+cartella `log.directory`, aggiungendo a `log.filename` la data del lunedì:
+`FnP_AeroGreenHouse_2026_12_28.log`. Il cambio avviene da solo al primo messaggio della nuova
+settimana; i file vecchi non vengono cancellati. `force=True` è necessario perché alcuni moduli
+importati configurano già il logging: senza, la chiamata sarebbe ignorata e il file resterebbe
+vuoto.
 
 Il logger è **creato una volta e passato a tutti i manager** dal costruttore: un'unica
 destinazione, un unico formato. Quando gira la GUI, `setup_gui_logging_handler()` aggiunge un

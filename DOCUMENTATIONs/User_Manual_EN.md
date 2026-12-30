@@ -548,6 +548,12 @@ Everything the program does, line by line, in real time: successful readings, pu
 on, commands to the air conditioner. Lines are colour-coded — red for errors, orange for
 warnings. It is mostly useful when you have to tell someone else what happened.
 
+The diary is saved in **one file per week**: the date in the name is that week's Monday. The
+screen shows the current week; earlier ones stay in the same folder.
+
+Aeroponic irrigations also have a file of their own, in the `IRRIGATION` folder: one row each
+time the pump runs, with date, time and the seconds it stayed on.
+
 ### At the bottom: **Reading errors**
 
 This section lists **only the times a probe could not be read**, with:

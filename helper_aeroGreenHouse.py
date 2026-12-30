@@ -1,10 +1,10 @@
-import os
 import logging
 
 import RPi.GPIO as GPIO
 
 from managers_classes.arduino_link import ArduinoHub
 from managers_classes.error_log import ErrorRecorder
+from managers_classes.irrigation_log import IrrigationRecorder
 from managers_classes.jobs_manager import JobsManager
 from managers_classes.ambient_manager import AmbientManager
 from managers_classes.climate_manager import ClimateManager
@@ -14,6 +14,7 @@ from managers_classes.spectro_manager import SpectroManager
 from managers_classes.plant_growth import PlantGrowthManager
 from managers_classes.camera_manager import CameraManager
 from managers_classes.daily_th_processor import DailyTHManager
+from managers_classes.weekly_files import WeeklyFileHandler
 
 
 # =====================================================================
@@ -38,17 +39,20 @@ class aeroHelper():
         self.configs = self.load_config(self.config_file_name)
         print(self.configs)
 
-        # Log file
+        # Log file: uno per settimana, nella cartella indicata in config
         log_dir = self.configs["log"]["directory"]
-        # os.makedirs(log_dir, exist_ok=True)
 
         logging.basicConfig(
             level=getattr(logging, self.configs["log"]["level"].upper(), logging.INFO),
             format="%(asctime)s [%(levelname)s] %(message)s",
             handlers=[
-                logging.FileHandler(os.path.join(log_dir, self.configs["log"]["filename"])),
+                WeeklyFileHandler(log_dir, self.configs["log"]["filename"]),
                 logging.StreamHandler()
-            ]
+            ],
+            # Alcuni moduli importati (es. daily_th_processor) configurano gia'
+            # il logging: senza force questa chiamata verrebbe ignorata e il
+            # file di log resterebbe vuoto.
+            force=True
         )
 
         self.logger = logging.getLogger(__name__)
@@ -60,10 +64,11 @@ class aeroHelper():
         # Vanno creati PRIMA dei manager: le sonde su Arduino li ricevono
         # nel costruttore.
         self.errors = ErrorRecorder(self.configs, self.logger)
+        self.irrigation = IrrigationRecorder(self.configs, self.logger)
         self.arduino = ArduinoHub(self.configs, self.logger)
 
         # ---- Manager di categoria ----
-        self.jobs = JobsManager(self.configs, self.logger, self.gpios)
+        self.jobs = JobsManager(self.configs, self.logger, self.gpios, self.irrigation)
         self.ambient = AmbientManager(self.configs, self.logger)
         self.climate = ClimateManager(self.configs, self.logger, self.ambient)
         self.tank = TankManager(self.configs, self.logger, self.arduino, self.errors)

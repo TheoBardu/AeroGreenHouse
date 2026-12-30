@@ -121,6 +121,8 @@ UNO, a USB cable and the string `read_us,2,3` is a detail confined to `arduino_l
 | `managers_classes/` | The category managers, one per file |
 | `managers_classes/arduino_link.py` | **Serial bridge to the Arduino boards** (§5) |
 | `managers_classes/error_log.py` | `ErrorRecorder`: register of probe reading errors (§11) |
+| `managers_classes/irrigation_log.py` | `IrrigationRecorder`: date, time and duration of irrigations (§6.3) |
+| `managers_classes/weekly_files.py` | files split by week, `WeeklyFileHandler` (§17) |
 | `managers_classes/water_manager.py` | `WaterManager`: pH and EC as two independent jobs (§10) |
 | `managers_classes/tank_manager.py` | `TankManager`: tank level |
 | `managers_classes/plant_growth.py` | Plant height measurement + `GROWTH.csv` I/O |
@@ -323,20 +325,21 @@ cache, compared in `_cambiato()`) and the process list only if it changes
 
 1. **Loads the configuration** — `load_config('config.yaml')` with `yaml.safe_load`.
 2. **Sets up logging** — `logging.basicConfig` with two handlers: file
-   (`<log.directory>/<log.filename>`) and console.
+   weekly (`<log.directory>/<log.filename>_<monday>.log`, §17) and console.
 3. **Initialises the GPIO** — `initialize_gpio(configs)`, once for the whole process.
-4. **Creates the two shared services** — and creates them **before** the managers, because the
+4. **Creates the three shared services** — and creates them **before** the managers, because the
    managers with probes on the Arduino receive them in their constructor:
 
 ```python
 self.errors  = ErrorRecorder(self.configs, self.logger)   # §11
+self.irrigation = IrrigationRecorder(self.configs, self.logger)  # §6.3
 self.arduino = ArduinoHub(self.configs, self.logger)      # §5
 ```
 
 5. **Instantiates the nine managers**, passing each `configs`, `logger` and whatever it needs:
 
 ```python
-self.jobs         = JobsManager(self.configs, self.logger, self.gpios)
+self.jobs         = JobsManager(self.configs, self.logger, self.gpios, self.irrigation)
 self.ambient      = AmbientManager(self.configs, self.logger)
 self.climate      = ClimateManager(self.configs, self.logger, self.ambient)
 self.tank         = TankManager(self.configs, self.logger, self.arduino, self.errors)
@@ -526,6 +529,9 @@ tank:                   # §9
 error_log:              # §11
   saving_dir: /home/fishnplants/Desktop/data/ERRORS/
   history_len: 200      # errors kept in memory for the GUI
+
+irrigation_log:         # §6.3
+  saving_dir: /home/fishnplants/Desktop/data/IRRIGATION/
 ```
 
 **Time units.** On the Configuration screen (GUI and TUI) every interval has a list with
@@ -1183,13 +1189,28 @@ is lowered and the loop ends on the next round (≤ 1 s).
 Logic: switch on, count the seconds, switch off.
 
 ```python
-self.gpios.output(gpio, False)        # on (active-low)
-for i in range(irrigation_time):
-    if i == irrigation_time - 1:
-        self.gpios.output(gpio, True) # off
-        break
-    sleep(1)
+start, t0 = datetime.now(), monotonic()
+try:
+    self.gpios.output(gpio, False)    # on (active-low)
+    sleep(irrigation_time)
+finally:
+    self.gpios.output(gpio, True)     # always off
+on_s = monotonic() - t0
+self.irrigation.record('AEROPONICS', start, gpio, irrigation_time, on_s)
 ```
+
+Each completed irrigation adds a row to `IRRIGATION_<monday>.txt` (one file per week, in
+`irrigation_log.saving_dir`), written by `IrrigationRecorder`:
+
+```
+datetime	job	pin	set_s	on_s
+2026/12/30 08:00:00	AEROPONICS	19	30	30.0
+```
+
+`datetime` is when the pump was switched on, `set_s` the configured duration, `on_s` the
+**measured** one. The same information appears in the log. With `on_time: 0` the pump is not
+switched on; if the previous irrigation is still running the cycle is skipped. In both cases
+the log carries a warning.
 
 With the current configuration: every **1200 minutes** (20 hours) the pump stays on for
 **5 seconds**.
@@ -2463,10 +2484,17 @@ logging.basicConfig(
     level=getattr(logging, self.configs["log"]["level"].upper(), logging.INFO),
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler(os.path.join(log_dir, self.configs["log"]["filename"])),
+        WeeklyFileHandler(log_dir, self.configs["log"]["filename"]),
         logging.StreamHandler()
-    ])
+    ],
+    force=True)
 ```
+
+`WeeklyFileHandler` (`managers_classes/weekly_files.py`) writes **one file per week** in the
+`log.directory` folder, appending Monday's date to `log.filename`:
+`FnP_AeroGreenHouse_2026_12_28.log`. The switch happens by itself at the first message of the
+new week; old files are not deleted. `force=True` is needed because some imported modules
+already configure logging: without it the call would be ignored and the file would stay empty.
 
 The logger is **created once and passed to every manager** by the constructor: one
 destination, one format. When the GUI is running, `setup_gui_logging_handler()` adds a third

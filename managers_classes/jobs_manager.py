@@ -1,4 +1,5 @@
 import threading
+from datetime import datetime
 from time import sleep, monotonic
 
 
@@ -11,15 +12,18 @@ class JobsManager():
     Tutta la logica dei job e dei thread relativi vive qui.
     '''
 
-    def __init__(self, configs, logger, gpios):
+    def __init__(self, configs, logger, gpios, irrigation=None):
         '''
         :param configs: dizionario di configurazione (config.yaml)
         :param logger:  logger condiviso
         :param gpios:   modulo GPIO gia' inizializzato dal core (aeroHelper)
+        :param irrigation: IrrigationRecorder su cui registrare le irrigazioni (opzionale)
         '''
         self.configs = configs
         self.logger = logger
         self.gpios = gpios
+        self.irrigation = irrigation
+        self._aero_pump_lock = threading.Lock()  # un solo impulso AEROPONICS alla volta
 
         # GPIO jobs control
         self.aeroponics_job_active = False  # controlla se viene eseguito il job aeroponics
@@ -260,21 +264,33 @@ class JobsManager():
         :param irrigation_time: (s), time that the pump is activated
         '''
 
-        # gpio = self.configs['gpio_pins'][0]['pin']
-        # irrigation_time=self.configs['gpio_pins'][0]['on_time']
+        if irrigation_time <= 0:
+            self.logger.warning('AEROPONICS: tempo di accensione a 0s - irrigazione saltata')
+            return
 
-        self.gpios.output(gpio, False)  # turning on pump
+        # Due impulsi sovrapposti si spegnerebbero la pompa a vicenda.
+        if not self._aero_pump_lock.acquire(blocking=False):
+            self.logger.warning('AEROPONICS: irrigazione precedente ancora in corso - ciclo saltato')
+            return
 
-        self.logger.info('AEROPONICS: Turning on the pump')
+        try:
+            start = datetime.now()
+            t0 = monotonic()
+            try:
+                self.gpios.output(gpio, False)  # turning on pump
+                self.logger.info('AEROPONICS: Turning on the pump')
+                sleep(irrigation_time)
+            finally:
+                self.gpios.output(gpio, True)  # turning off the pump, sempre
+            on_s = monotonic() - t0
 
-        for i in range(irrigation_time):
-            if i == irrigation_time - 1:
-
-                self.gpios.output(gpio, True)  # turning off the pump
-
-                self.logger.info('AEROPONICS: Turning off the pump')
-                break
-            sleep(1)
+            self.logger.info('AEROPONICS: Turning off the pump')
+            self.logger.info(f"AEROPONICS: irrigazione avviata {start.strftime('%Y/%m/%d %H:%M:%S')}, "
+                             f'pompa accesa {on_s:.1f}s (impostati {irrigation_time}s)')
+            if self.irrigation is not None:
+                self.irrigation.record('AEROPONICS', start, gpio, irrigation_time, on_s)
+        finally:
+            self._aero_pump_lock.release()
 
     def pump_idrophonics(self, gpio_pump, gpio_sensor, max_irrigation_time):
         '''

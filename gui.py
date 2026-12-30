@@ -14,6 +14,7 @@ from queue import Queue
 from helper_aeroGreenHouse import aeroHelper
 from managers_classes import arduino_link, time_units
 from managers_classes.custom_processes import CustomProcessStore
+from managers_classes.weekly_files import weekly_path
 from sensors.spectrometer import mcari2_as7265x as spectro
 
 
@@ -3012,20 +3013,18 @@ class AeroGreenHouseGUI:
 
     def update_log_file_label(self):
         """Aggiorna il label con il percorso del file log"""
-        log_dir = self.config.get('log', {}).get('directory', '')
-        log_file = self.config.get('log', {}).get('filename', '')
-        full_path = os.path.join(log_dir, log_file) if log_dir and log_file else 'Non configurato'
-        self.log_file_label.config(text=full_path)
+        self.log_file_label.config(text=self.get_log_file_path() or 'Non configurato')
 
     def get_log_file_path(self):
-        """Ritorna il percorso completo del file log"""
+        """Ritorna il percorso completo del file log della settimana in corso"""
         log_dir = self.config.get('log', {}).get('directory', '')
         log_file = self.config.get('log', {}).get('filename', '')
-        return os.path.join(log_dir, log_file) if log_dir and log_file else None
+        return weekly_path(log_dir, log_file) if log_dir and log_file else None
 
     def refresh_output(self):
         """Carica e visualizza il contenuto del file di log"""
         try:
+            self.update_log_file_label()  # la settimana puo' essere cambiata
             log_path = self.get_log_file_path()
 
             if not log_path or not os.path.exists(log_path):

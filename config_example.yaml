@@ -106,6 +106,9 @@ tank:
 error_log:
   saving_dir: /home/fishnplants/Desktop/data/ERRORS/
   history_len: 200
+# Una riga per irrigazione (data, ora e durata), in file settimanali
+irrigation_log:
+  saving_dir: /home/fishnplants/Desktop/data/IRRIGATION/
 
 # Unita' in cui GUI e TUI mostrano i tempi: s, min, h, d. I valori qui sopra
 # restano SEMPRE nella loro unita' (s, min, h o giorni, secondo il parametro).
