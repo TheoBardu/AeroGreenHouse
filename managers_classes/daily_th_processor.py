@@ -59,6 +59,9 @@ DEFAULT_PLOT_OUTPUT_DIR = "/home/fishnplants/Desktop/data/PLOT/"
 # Path completo dello script uploader.py
 UPLOADER_SCRIPT = "/home/fishnplants/Desktop/codes/python/AeroGreenHouse/uploader/uploader.py"
 
+# (s) durata massima di ogni upload, tentativi compresi
+UPLOAD_TIMEOUT_S = 90
+
 # Nome del file plot di output (deve coincidere con quello atteso da uploader.py)
 PLOT_FILENAME = "plot.png"
 
@@ -416,6 +419,24 @@ def _extra_upload_args(stats: dict) -> list:
     return args
 
 
+def _run_upload(cmd: list, nome: str):
+    """
+    Esegue uploader.py per al massimo UPLOAD_TIMEOUT_S secondi e ne registra l'esito.
+
+    :param cmd:  comando completo
+    :param nome: cosa si sta caricando ('medie', 'plot'), per il log
+    """
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=UPLOAD_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        logger.error(f"Upload {nome} interrotto dopo {UPLOAD_TIMEOUT_S}s senza risposta")
+        return
+    if result.returncode == 0:
+        logger.info(f"Upload {nome} OK: {result.stdout.strip()}")
+    else:
+        logger.error(f"Errore upload {nome}: {result.stderr.strip()}")
+
+
 def call_uploader(stats: dict, timestamp_str: str, errors: list = None):
     """
     Invoca uploader.py per caricare le statistiche medie e il plot su GitHub.
@@ -452,20 +473,12 @@ def call_uploader(stats: dict, timestamp_str: str, errors: list = None):
         avg_cmd += ['-err', json.dumps(errors, ensure_ascii=False)]
 
     logger.info(f"Eseguo uploader averages: {' '.join(avg_cmd)}")
-    result_avg = subprocess.run(avg_cmd, capture_output=True, text=True)
-    if result_avg.returncode == 0:
-        logger.info(f"Upload medie OK: {result_avg.stdout.strip()}")
-    else:
-        logger.error(f"Errore upload medie: {result_avg.stderr.strip()}")
+    _run_upload(avg_cmd, 'medie')
 
     # --- Carica il plot ---
     plot_cmd = [python_exec, UPLOADER_SCRIPT, 'plot']
     logger.info(f"Eseguo uploader plot: {' '.join(plot_cmd)}")
-    result_plot = subprocess.run(plot_cmd, capture_output=True, text=True)
-    if result_plot.returncode == 0:
-        logger.info(f"Upload plot OK: {result_plot.stdout.strip()}")
-    else:
-        logger.error(f"Errore upload plot: {result_plot.stderr.strip()}")
+    _run_upload(plot_cmd, 'plot')
 
 
 def daily_job(th_data_dir=DEFAULT_TH_DATA_DIR, plot_output_dir=DEFAULT_PLOT_OUTPUT_DIR,

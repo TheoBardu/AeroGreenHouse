@@ -2498,6 +2498,11 @@ put_response = requests.put(url_data, headers=headers, json=payload)   # 2. sovr
 
 Il contenuto è codificato in **base64** (richiesto dall'API), sia il testo che i binari.
 
+**Timeout** — ogni upload dura **al massimo 90 secondi** (`UPLOAD_TIMEOUT_S`), tentativi
+compresi: allo scadere `subprocess.run` termina `uploader.py`, il log riporta un errore e il
+programma prosegue. Senza questo limite una connessione appesa fermava per sempre la lettura
+T/H, che esegue l'upload nel proprio thread. Le singole richieste HTTP scadono dopo 50 s.
+
 **Retry** — il decoratore `@retry_with_exponential_backoff` avvolge tutte le funzioni di
 upload: 3 tentativi, propagando l'eccezione all'ultimo. Serve a assorbire i fallimenti di
 rete transitori tipici di una connessione domestica (vedi §20 per un difetto nel calcolo del

@@ -2469,6 +2469,11 @@ put_response = requests.put(url_data, headers=headers, json=payload)   # 2. over
 
 The content is encoded in **base64** (required by the API), both text and binaries.
 
+**Timeout** — every upload lasts **at most 90 seconds** (`UPLOAD_TIMEOUT_S`), retries
+included: when it expires `subprocess.run` terminates `uploader.py`, the log records an error
+and the program carries on. Without this limit a stalled connection stopped the T/H reading for
+ever, because the upload runs in its thread. Single HTTP requests expire after 50 s.
+
 **Retry** — the `@retry_with_exponential_backoff` decorator wraps every upload function: 3
 attempts, propagating the exception on the last one. It absorbs the transient network failures
 typical of a domestic connection (see §20 for a flaw in the delay computation).

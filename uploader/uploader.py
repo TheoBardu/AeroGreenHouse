@@ -40,7 +40,7 @@ NAME_DATA = "dati.json"
 NAME_DATA_AVG = "avg_data.json"
 NAME_IMG = "image.jpg"
 NAME_PLOT = "plot.png"
-TIMEOUT = 50 #timeout seconds
+TIMEOUT = 50 # secondi, per singola richiesta (il limite totale di 90s e' di chi lancia lo script)
 
 img_location = "/home/fishnplants/Desktop/data/IMG/"
 plot_location = "/home/fishnplants/Desktop/data/PLOT/"
@@ -96,7 +96,7 @@ def upload_json():
     # ===== PRENDI SHA ATTUALE =====
     url_data = f"https://api.github.com/repos/{USR}/{REPO}/contents/{NAME_DATA}"
 
-    response = requests.get(url_data, headers=headers)
+    response = requests.get(url_data, headers=headers, timeout=TIMEOUT)
     response.raise_for_status()
 
     sha = response.json()["sha"]
@@ -109,7 +109,7 @@ def upload_json():
         "branch": BRANCH
     }
 
-    put_response = requests.put(url_data, headers=headers, json=payload)
+    put_response = requests.put(url_data, headers=headers, json=payload, timeout=TIMEOUT)
     put_response.raise_for_status()
 
     print("✅ File JSON aggiornato correttamente su GitHub")
@@ -133,7 +133,7 @@ def upload_image():
     # ===== PRENDI SHA ATTUALE =====
     url_data = f"https://api.github.com/repos/{USR}/{REPO}/contents/{NAME_IMG}"
 
-    response = requests.get(url_data, headers=headers)
+    response = requests.get(url_data, headers=headers, timeout=TIMEOUT)
     response.raise_for_status()
 
     sha = response.json()["sha"]
@@ -169,7 +169,7 @@ def upload_plot():
     # ===== PRENDI SHA ATTUALE =====
     url_data = f"https://api.github.com/repos/{USR}/{REPO}/contents/{NAME_PLOT}"
 
-    response = requests.get(url_data, headers=headers)
+    response = requests.get(url_data, headers=headers, timeout=TIMEOUT)
     response.raise_for_status()
 
     sha = response.json()["sha"]
@@ -364,7 +364,7 @@ def upload_averages():
     # ===== PRENDI SHA ATTUALE =====
     url_data = f"https://api.github.com/repos/{USR}/{REPO}/contents/{NAME_DATA_AVG}"
 
-    response = requests.get(url_data, headers=headers)
+    response = requests.get(url_data, headers=headers, timeout=TIMEOUT)
     response.raise_for_status()
 
     sha = response.json()["sha"]

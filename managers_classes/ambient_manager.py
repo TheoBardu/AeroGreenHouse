@@ -11,6 +11,10 @@ from time import sleep
 # Nome dei file giornalieri scritti da _read_loop
 TH_FILE_GLOB = "TH_*.txt"
 
+# (s) durata massima di un upload, tentativi compresi. L'upload gira nel thread
+# di lettura: senza limite, una connessione appesa fermerebbe le misure.
+UPLOAD_TIMEOUT_S = 90
+
 
 # =====================================================================
 # Rilettura dell'ultimo dato salvato
@@ -212,7 +216,14 @@ class AmbientManager():
         if errori:
             cmd += ['-err', json.dumps(errori, ensure_ascii=False)]
 
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    timeout=UPLOAD_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            # subprocess.run ha gia' terminato l'uploader
+            self.logger.error(f"AMBIENT: upload dati interrotto dopo {UPLOAD_TIMEOUT_S}s "
+                              f"senza risposta, si riprova alla prossima lettura")
+            return
         if result.returncode != 0:
             self.logger.error(f"AMBIENT: upload dati fallito: {result.stderr.strip()}")
 
